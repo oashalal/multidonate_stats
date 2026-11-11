@@ -21,7 +21,7 @@ from app.core.registry import ModuleRegistry
 import app.modules as modules_package
 from app.web.api import router as api_router
 from app.web.debug import router as debug_router
-from app.web.diagnostics import RequestMetrics
+from app.web.diagnostics import RequestMetrics, route_metric_template
 
 log = logging.getLogger("main")
 
@@ -127,7 +127,7 @@ async def collect_request_metrics(request: Request, call_next):
         return response
     finally:
         route = request.scope.get("route")
-        route_template = getattr(route, "path", None) or path
+        route_template = route_metric_template(route)
         app.state.request_metrics.record(
             request.method,
             route_template,
