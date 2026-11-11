@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
@@ -51,8 +52,20 @@ async def module_view(request: Request, module_id: str):
 
 
 @router.get("/modules/{module_id}/normalized")
-async def module_normalized(request: Request, module_id: str, limit: int = Query(30, ge=1, le=200)):
-    return await _module_or_404(request, module_id).normalized_view(limit)
+async def module_normalized(
+    request: Request,
+    module_id: str,
+    limit: int = Query(30, ge=1, le=200),
+    tz: str = Query("UTC", max_length=64),
+):
+    module = _module_or_404(request, module_id)
+    if module_id == "chat":
+        try:
+            ZoneInfo(tz)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise HTTPException(400, "Некорректный часовой пояс") from None
+        return await module.normalized_view(limit, timezone_name=tz)
+    return await module.normalized_view(limit)
 
 
 @router.get("/modules/auction/items")

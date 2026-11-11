@@ -439,11 +439,23 @@ function renderChatTimeline(points, mode = "day") {
   }).join("");
   const label = value => {
     if (!value) return "—";
-    const parsed = new Date(value);
-    if (Number.isNaN(parsed.getTime())) return String(value);
-    return mode === "hour"
-      ? parsed.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
-      : shortDate(value);
+    if (mode === "day") {
+      // YYYY-MM-DD is a calendar date, not a UTC instant. Parse it at local noon
+      // to avoid browser time-zone offsets shifting the label to the previous day.
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+      if (match) {
+        const parsedDay = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12);
+        const options = { day: "numeric", month: "short" };
+        if (Number(match[1]) !== new Date().getFullYear()) options.year = "numeric";
+        return parsedDay.toLocaleDateString("ru-RU", options);
+      }
+      const parsedDay = new Date(value);
+      return Number.isNaN(parsedDay.getTime()) ? String(value) : parsedDay.toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "numeric" });
+    }
+    const parsedHour = new Date(value);
+    return Number.isNaN(parsedHour.getTime())
+      ? String(value)
+      : parsedHour.toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   };
   const first = mode === "hour" ? values[0]?.hour : values[0]?.date;
   const last = mode === "hour" ? values[values.length - 1]?.hour : values[values.length - 1]?.date;
@@ -545,7 +557,7 @@ async function loadModuleData(moduleId) {
   try {
     const [view, data] = await Promise.all([
       api(`/api/modules/${encodeURIComponent(moduleId)}/view`),
-      api(`/api/modules/${encodeURIComponent(moduleId)}/normalized?limit=100`),
+      api(`/api/modules/${encodeURIComponent(moduleId)}/normalized?limit=100${moduleId === "chat" ? `&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}` : ""}`),
     ]);
     if (seq !== state.seq.module) return;
     const summary = view.summary || {};

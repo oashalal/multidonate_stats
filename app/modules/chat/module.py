@@ -6,6 +6,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.core.config import settings
 from app.core.module import BaseModule, ModuleContext
@@ -376,55 +377,79 @@ class ChatModule(BaseModule):
             )
         return removed
 
-    async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
-        # В рейтингах интерфейса показываем не более десяти игроков.
+    @staticmethod
+    def _count_time_buckets(
+        db: sqlite3.Connection,
+        buckets: list[tuple[str, datetime, datetime]],
+    ) -> dict[str, int]:
+        """Count rows in bounded time ranges; each UNION arm can use sent_at index."""
+        if not buckets:
+            return {}
+        query = " UNION ALL ".join(
+            """
+            SELECT ? AS bucket, COUNT(*) AS messages
+            FROM chat_messages
+            WHERE sent_at >= ? AND sent_at < ?
+            """.strip()
+            for _ in buckets
+        )
+        params: list[str] = []
+        for label, start, end in buckets:
+            params.extend((
+                label,
+                start.astimezone(timezone.utc).isoformat(timespec="milliseconds"),
+                end.astimezone(timezone.utc).isoformat(timespec="milliseconds"),
+            ))
+        rows = db.execute(query, params).fetchall()
+        return {str(row["bucket"]): int(row["messages"]) for row in rows}
+
+    async def normalized_view(
+        self,
+        limit: int = 30,
+        timezone_name: str = "UTC",
+    ) -> dict[str, Any]:
+        # The browser supplies its IANA time zone so day boundaries and labels
+        # use the same calendar. Stored timestamps remain normalized to UTC.
         safe_limit = max(1, min(int(limit), 10))
         db = self.db.db
-        now = datetime.now(timezone.utc)
-        today = now.date()
+        zone = ZoneInfo(timezone_name)
+        now_local = datetime.now(zone)
+        now_utc = now_local.astimezone(timezone.utc)
+        today = now_local.date()
         start_day = today - timedelta(days=29)
-        start_at = datetime.combine(start_day, datetime.min.time(), tzinfo=timezone.utc).isoformat(timespec="milliseconds")
-        grouped = db.execute(
-            """
-            SELECT substr(sent_at, 1, 10) AS day, COUNT(*) AS messages
-            FROM chat_messages
-            WHERE sent_at >= ?
-            GROUP BY substr(sent_at, 1, 10)
-            ORDER BY day
-            """,
-            (start_at,),
-        ).fetchall()
-        by_day = {row["day"]: int(row["messages"]) for row in grouped}
+
+        daily_buckets: list[tuple[str, datetime, datetime]] = []
+        for offset in range(30):
+            day = start_day + timedelta(days=offset)
+            local_start = datetime.combine(day, datetime.min.time(), tzinfo=zone)
+            local_end = datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=zone)
+            if day == today:
+                local_end = now_local
+            daily_buckets.append((day.isoformat(), local_start, local_end))
+        by_day = self._count_time_buckets(db, daily_buckets)
         timeline = [
-            {"date": (start_day + timedelta(days=offset)).isoformat(),
-             "messages": by_day.get((start_day + timedelta(days=offset)).isoformat(), 0)}
+            {
+                "date": (start_day + timedelta(days=offset)).isoformat(),
+                "messages": by_day.get((start_day + timedelta(days=offset)).isoformat(), 0),
+            }
             for offset in range(30)
         ]
 
-        current_hour = now.replace(minute=0, second=0, microsecond=0)
-        first_hour = current_hour - timedelta(hours=23)
-        hourly_rows = db.execute(
-            """
-            SELECT substr(sent_at, 1, 13) AS hour, COUNT(*) AS messages
-            FROM chat_messages
-            WHERE sent_at >= ? AND sent_at <= ?
-            GROUP BY substr(sent_at, 1, 13)
-            ORDER BY hour
-            """,
-            (
-                first_hour.isoformat(timespec="milliseconds"),
-                now.isoformat(timespec="milliseconds"),
-            ),
-        ).fetchall()
-        by_hour = {row["hour"]: int(row["messages"]) for row in hourly_rows}
+        # Keep 24 real elapsed one-hour buckets, aligned to the current local
+        # hour. ISO labels retain their UTC offset (important at DST changes).
+        current_hour_local = now_local.replace(minute=0, second=0, microsecond=0)
+        current_hour_utc = current_hour_local.astimezone(timezone.utc)
+        first_hour_utc = current_hour_utc - timedelta(hours=23)
+        hourly_buckets: list[tuple[str, datetime, datetime]] = []
+        for offset in range(24):
+            hour_start_utc = first_hour_utc + timedelta(hours=offset)
+            hour_end_utc = min(hour_start_utc + timedelta(hours=1), now_utc)
+            local_label = hour_start_utc.astimezone(zone).isoformat(timespec="minutes")
+            hourly_buckets.append((local_label, hour_start_utc, hour_end_utc))
+        by_hour = self._count_time_buckets(db, hourly_buckets)
         hourly_timeline = [
-            {
-                "hour": (first_hour + timedelta(hours=offset)).isoformat(timespec="minutes"),
-                "messages": by_hour.get(
-                    (first_hour + timedelta(hours=offset)).strftime("%Y-%m-%dT%H"), 0
-                ),
-            }
-            for offset in range(24)
+            {"hour": label, "messages": by_hour.get(label, 0)}
+            for label, _, _ in hourly_buckets
         ]
 
         totals = db.execute(
