@@ -307,18 +307,35 @@ class QuestStreamTests(Base):
     def test_busy_event_pauses_for_a_long_time_and_is_not_stored(self):
         delays, view = self.run_quest([[{"event": "busy", "data": ""}]])
         self.assertEqual(delays, [quest_module.BUSY_PAUSE_SECONDS])
-        self.assertIsNone(view["state"])
+        self.assertFalse(view["state"]["active"])
+        self.assertEqual(view["counts"]["state_changes"], 0)
 
-    def test_quest_events_are_stored_and_other_event_types_ignored(self):
+    def test_quest_events_are_normalized_and_other_event_types_ignored(self):
+        at = 1794350378394
         events = [
             {"event": "me", "data": json.dumps({"login": "collector_only"})},
-            {"event": "q", "data": json.dumps({"on": True, "late": ["a", "b"], "now": 1794350378394})},
+            {"event": "q", "data": json.dumps({
+                "on": True, "k": "map", "t": "Развилка", "ter": "Старый лес",
+                "n": 18, "at": at, "dl": 4,
+                "late": ["collector_only"], "party": "in", "cm": True,
+                "vote": {"id": 9001, "title": "Куда идём?", "my": 2,
+                         "opts": [[1, "north", "Северная тропа", 4]]},
+            })},
             {"event": "q", "data": "not json"},
         ]
         _, view = self.run_quest([events])
         self.assertTrue(view["state"]["active"])
-        self.assertEqual(view["state"]["late_count"], 2)
-        self.assertEqual(view["counts"]["updates"], 1)
+        self.assertEqual(view["state"]["event_type"], "map")
+        self.assertEqual(view["state"]["title"], "Развилка")
+        self.assertEqual(view["state"]["participant_count"], 18)
+        self.assertEqual(view["state"]["event_at_ms"], at)
+        self.assertEqual(view["state"]["delay_seconds"], 4)
+        self.assertEqual(view["state"]["row"]["vote"]["opts"], [[1, "north", "Северная тропа", 4]])
+        self.assertNotIn("my", view["state"]["row"]["vote"])
+        self.assertNotIn("late", view["state"]["row"])
+        self.assertNotIn("party", view["state"]["row"])
+        self.assertNotIn("cm", view["state"]["row"])
+        self.assertEqual(view["counts"]["state_changes"], 1)
 
 
 def make_client(handler, **settings_kwargs):
