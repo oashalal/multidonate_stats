@@ -55,6 +55,29 @@ async def module_normalized(request: Request, module_id: str, limit: int = Query
     return await _module_or_404(request, module_id).normalized_view(limit)
 
 
+@router.get("/modules/auction/items")
+async def auction_items(
+    request: Request,
+    q: str = Query("", max_length=80),
+    limit: int = Query(20, ge=1, le=100),
+):
+    module = _module_or_404(request, "auction")
+    return await module.search_items(q, limit)
+
+
+@router.get("/modules/auction/items/{item_id}")
+async def auction_item_profile(
+    request: Request,
+    item_id: str,
+    history_limit: int = Query(1000, ge=1, le=2000),
+):
+    module = _module_or_404(request, "auction")
+    result = await module.item_profile(item_id, history_limit)
+    if not result.get("available"):
+        raise HTTPException(404, "Предмет ещё не встречался на аукционе")
+    return result
+
+
 @router.get("/modules/{module_id}/players/{login}")
 async def module_player(request: Request, module_id: str, login: str):
     module = _module_or_404(request, module_id)

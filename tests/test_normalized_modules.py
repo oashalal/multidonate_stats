@@ -73,6 +73,33 @@ class NormalizedModuleTests(unittest.TestCase):
             self.assertTrue(view["config"]["enabled"])
             self.assertEqual(profile["lots"][0]["lot_id"], "lot-1")
             self.assertEqual(profile["stats"]["active_lots"], 1)
+
+            item_profile = await auction.item_profile("gladius")
+            self.assertTrue(item_profile["available"])
+            self.assertEqual(item_profile["current"]["lot_count"], 1)
+            self.assertEqual(item_profile["current"]["average_price"], 100)
+            self.assertEqual(item_profile["enhancement_distribution"], [{"enhancement": 3, "lot_count": 1}])
+            self.assertEqual(len(item_profile["history"]), 1)
+            self.assertEqual(item_profile["history"][0]["active_lots"], 1)
+            self.assertEqual((await auction.search_items("TEST SW"))["items"][0]["item_id"], "gladius")
+
+            # Unchanged polling does not add duplicate chart points.
+            await auction._ingest_auction(public_auction)
+            self.assertEqual(len((await auction.item_profile("gladius"))["history"]), 1)
+
+            changed = json.loads(json.dumps(public_auction))
+            changed["lots"][0]["p"] = 150
+            changed["lots"][0]["en"] = 5
+            await auction._ingest_auction(changed)
+            self.assertEqual(len((await auction.item_profile("gladius"))["history"]), 2)
+
+            # When the listing disappears, the current state becomes zero and the chart records it.
+            await auction._ingest_auction({"lots": []})
+            ended = await auction.item_profile("gladius")
+            self.assertEqual(ended["current"]["lot_count"], 0)
+            self.assertEqual(ended["history"][-1]["active_lots"], 0)
+            self.assertEqual(len(ended["history"]), 3)
+
             self.assertIsNotNone(await self.core.get_player("seller01"))
             # This module no longer creates or retains account-scoped journal tables.
             tables = {r["name"] for r in auction.db.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}

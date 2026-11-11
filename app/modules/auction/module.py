@@ -88,6 +88,22 @@ class AuctionModule(BaseModule):
                 value_numeric REAL,
                 updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS auction_item_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id TEXT NOT NULL,
+                sample_hash TEXT NOT NULL,
+                active_lots INTEGER NOT NULL,
+                total_quantity INTEGER NOT NULL,
+                average_price REAL,
+                min_price REAL,
+                max_price REAL,
+                enhancement_counts_json TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                seen_count INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX IF NOT EXISTS idx_auction_item_samples_item_time
+                ON auction_item_samples(item_id, id);
             CREATE TABLE IF NOT EXISTS auction_config (
                 singleton_id INTEGER PRIMARY KEY CHECK(singleton_id=1),
                 enabled INTEGER,
@@ -282,8 +298,18 @@ class AuctionModule(BaseModule):
         if isinstance(lots, list):
             # This endpoint returns the current marketplace list. Keep disappeared
             # lots for historical profiling, but do not present them as still active.
+            previous_active_items = {
+                str(row["item_id"]) for row in db.execute(
+                    "SELECT DISTINCT item_id FROM auction_lots_current WHERE active=1 AND item_id IS NOT NULL"
+                ).fetchall()
+            }
+            current_item_ids = {
+                str(lot.get("i")) for lot in lots
+                if isinstance(lot, dict) and lot.get("i") is not None
+            }
+            affected_item_ids = previous_active_items | current_item_ids
             db.execute("UPDATE auction_lots_current SET active=0")
-            sellers: dict[str, str] = {}
+            sellers: dict[str, str] = {};
             for lot in lots:
                 if not isinstance(lot, dict) or lot.get("id") is None:
                     continue
@@ -316,6 +342,7 @@ class AuctionModule(BaseModule):
                     sellers[seller] = str(lot.get("sn") or seller)
 
             await self.ctx.core_db.add_players(sellers, self.module_id)
+            self._record_item_samples(affected_item_ids, now)
 
         # hist points are positional arrays. The site's auction.js reads r[0] as the
         # sale price and r[1] as the item enhancement level (see usual()); the other two
@@ -350,6 +377,174 @@ class AuctionModule(BaseModule):
                         (str(item_id), float(value), now),
                     )
         db.commit()
+
+    def _record_item_samples(self, item_ids: set[str], observed_at: str) -> None:
+        """Store a compact time series only when a seen item's market state changes."""
+        db = self.db.db
+        for item_id in sorted(item_ids):
+            current = db.execute(
+                """SELECT COUNT(*) AS lot_count,
+                          COALESCE(SUM(COALESCE(quantity, 1)), 0) AS total_quantity,
+                          AVG(price) AS average_price, MIN(price) AS min_price, MAX(price) AS max_price
+                   FROM auction_lots_current WHERE item_id=? AND active=1""",
+                (item_id,),
+            ).fetchone()
+            enhancement_counts: dict[str, int] = {}
+            rows = db.execute(
+                """SELECT enhancement, COUNT(*) AS lot_count
+                   FROM auction_lots_current WHERE item_id=? AND active=1
+                   GROUP BY enhancement""",
+                (item_id,),
+            ).fetchall()
+            for row in rows:
+                key = str(int(row["enhancement"])) if row["enhancement"] is not None else "unknown"
+                enhancement_counts[key] = int(row["lot_count"])
+
+            avg_price = round(float(current["average_price"]), 2) if current["average_price"] is not None else None
+            sample = {
+                "active_lots": int(current["lot_count"]),
+                "total_quantity": int(current["total_quantity"] or 0),
+                "average_price": avg_price,
+                "min_price": current["min_price"],
+                "max_price": current["max_price"],
+                "enhancement_counts": enhancement_counts,
+            }
+            digest = payload_hash(sample)
+            previous = db.execute(
+                "SELECT id, sample_hash FROM auction_item_samples WHERE item_id=? ORDER BY id DESC LIMIT 1",
+                (item_id,),
+            ).fetchone()
+            if previous and previous["sample_hash"] == digest:
+                db.execute(
+                    "UPDATE auction_item_samples SET last_seen_at=?, seen_count=seen_count+1 WHERE id=?",
+                    (observed_at, previous["id"]),
+                )
+                continue
+
+            db.execute(
+                """INSERT INTO auction_item_samples
+                   (item_id,sample_hash,active_lots,total_quantity,average_price,min_price,max_price,
+                    enhancement_counts_json,observed_at,last_seen_at,seen_count)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,1)""",
+                (item_id, digest, sample["active_lots"], sample["total_quantity"], sample["average_price"],
+                 sample["min_price"], sample["max_price"], json_dumps(enhancement_counts),
+                 observed_at, observed_at),
+            )
+
+    async def search_items(self, query: str = "", limit: int = 20) -> dict[str, Any]:
+        """Search only item IDs that have appeared in a listing or public price history."""
+        db = self.db.db
+        rows = db.execute(
+            """WITH observed AS (
+                   SELECT item_id, MAX(last_seen_at) AS last_seen_at
+                   FROM (
+                       SELECT item_id,last_seen_at FROM auction_lots_current WHERE item_id IS NOT NULL
+                       UNION ALL
+                       SELECT item_id,last_seen_at FROM auction_price_points
+                   )
+                   GROUP BY item_id
+               ), active AS (
+                   SELECT item_id, COUNT(*) AS active_lots
+                   FROM auction_lots_current WHERE active=1 GROUP BY item_id
+               ), prices AS (
+                   SELECT item_id, COUNT(*) AS price_points
+                   FROM auction_price_points GROUP BY item_id
+               )
+               SELECT o.item_id, COALESCE(NULLIF(c.name,''),o.item_id) AS name,
+                      c.slot,c.rarity,c.role,c.gear,COALESCE(a.active_lots,0) AS active_lots,
+                      COALESCE(p.price_points,0) AS price_points,o.last_seen_at
+               FROM observed o
+               LEFT JOIN auction_catalog_items c ON c.item_id=o.item_id
+               LEFT JOIN active a ON a.item_id=o.item_id
+               LEFT JOIN prices p ON p.item_id=o.item_id
+               ORDER BY active_lots DESC,o.last_seen_at DESC,name COLLATE NOCASE"""
+        ).fetchall()
+
+        normalized_query = str(query or "").strip().casefold().replace("ё", "е")
+        found = []
+        for row in rows:
+            item = dict(row)
+            if normalized_query:
+                haystack = f'{item.get("name") or ""} {item.get("item_id") or ""}'.casefold().replace("ё", "е")
+                if normalized_query not in haystack:
+                    continue
+            found.append(item)
+
+        safe_limit = max(1, min(int(limit), 100))
+        return {"query": str(query or ""), "total": len(found), "items": found[:safe_limit]}
+
+    async def item_profile(self, item_id: str, history_limit: int = 1000) -> dict[str, Any]:
+        """Return current marketplace aggregates and collector-observed history for one item."""
+        normalized_id = str(item_id or "").strip()
+        if not normalized_id or len(normalized_id) > 160:
+            return {"available": False, "item": None, "current": {}, "history": []}
+
+        db = self.db.db
+        seen = db.execute(
+            """SELECT 1 FROM auction_lots_current WHERE item_id=?
+               UNION ALL SELECT 1 FROM auction_price_points WHERE item_id=? LIMIT 1""",
+            (normalized_id, normalized_id),
+        ).fetchone()
+        if not seen:
+            return {"available": False, "item": None, "current": {}, "history": []}
+
+        catalog_row = db.execute(
+            """SELECT item_id,name,slot,rarity,role,gear,stats_json,first_seen_at,last_seen_at
+               FROM auction_catalog_items WHERE item_id=?""",
+            (normalized_id,),
+        ).fetchone()
+        item = dict(catalog_row) if catalog_row else {"item_id": normalized_id, "name": normalized_id}
+        try:
+            item["stats"] = json.loads(item.pop("stats_json")) if "stats_json" in item else None
+        except (ValueError, TypeError):
+            item["stats"] = None
+
+        current_row = db.execute(
+            """SELECT COUNT(*) AS lot_count,
+                      COALESCE(SUM(COALESCE(quantity,1)),0) AS total_quantity,
+                      AVG(price) AS average_price,MIN(price) AS min_price,MAX(price) AS max_price
+               FROM auction_lots_current WHERE item_id=? AND active=1""",
+            (normalized_id,),
+        ).fetchone()
+        enhancement_rows = db.execute(
+            """SELECT enhancement,COUNT(*) AS lot_count
+               FROM auction_lots_current WHERE item_id=? AND active=1
+               GROUP BY enhancement ORDER BY enhancement IS NULL,enhancement""",
+            (normalized_id,),
+        ).fetchall()
+        distribution = [
+            {"enhancement": int(row["enhancement"]) if row["enhancement"] is not None else None,
+             "lot_count": int(row["lot_count"])}
+            for row in enhancement_rows
+        ]
+
+        history_rows = db.execute(
+            """SELECT active_lots,total_quantity,average_price,min_price,max_price,
+                      enhancement_counts_json,observed_at,last_seen_at,seen_count
+               FROM auction_item_samples WHERE item_id=? ORDER BY id DESC LIMIT ?""",
+            (normalized_id, max(1, min(int(history_limit), 2000))),
+        ).fetchall()
+        history = []
+        for row in reversed(history_rows):
+            point = dict(row)
+            try:
+                point["enhancement_counts"] = json.loads(point.pop("enhancement_counts_json"))
+            except (ValueError, TypeError):
+                point["enhancement_counts"] = {}
+            history.append(point)
+
+        current = dict(current_row)
+        current["lot_count"] = int(current["lot_count"] or 0)
+        current["total_quantity"] = int(current["total_quantity"] or 0)
+        if current["average_price"] is not None:
+            current["average_price"] = round(float(current["average_price"]), 2)
+        return {
+            "available": True,
+            "item": item,
+            "current": current,
+            "enhancement_distribution": distribution,
+            "history": history,
+        }
 
     async def player_profile(self, login: str) -> dict[str, Any]:
         normalized = valid_login(login)
