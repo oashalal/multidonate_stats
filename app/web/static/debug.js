@@ -1,0 +1,51 @@
+(() => {
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const state = { timer: null };
+  const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[char]);
+  const number = value => value === null || value === undefined ? "—" : new Intl.NumberFormat("ru-RU", { maximumFractionDigits:2 }).format(value);
+  const date = value => { if (!value) return "—"; const parsed = new Date(value); return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString("ru-RU"); };
+  const bytes = value => { const n = Number(value || 0); if (n < 1024) return `${number(n)} Б`; if (n < 1048576) return `${number(n / 1024)} КБ`; return `${number(n / 1048576)} МБ`; };
+  async function api(path, options = {}) {
+    const response = await fetch(path, { credentials:"same-origin", cache:"no-store", headers:{ Accept:"application/json", ...(options.body ? {"Content-Type":"application/json"} : {}) }, ...options });
+    if (!response.ok) { const data = await response.json().catch(() => ({})); const error = new Error(data.detail || `HTTP ${response.status}`); error.status = response.status; throw error; }
+    return response.json();
+  }
+  function showLogin() { $("#locked").hidden = false; $("#dashboard").hidden = true; clearInterval(state.timer); }
+  function showDashboard() { $("#locked").hidden = true; $("#dashboard").hidden = false; }
+  function renderServer(server) {
+    const cards = [["Версия приложения",server.version,`Python ${server.python}`],["Git commit",server.commit,`PID ${server.pid}`],["Последний запуск",date(server.started_at),`Работает ${number(server.uptime_seconds)} сек.`],["Uptime",`${number((server.uptime_seconds || 0)/3600)} ч`,"С начала текущего процесса"]];
+    $("#server-cards").innerHTML = cards.map(([title,value,note]) => `<div class="card"><span>${escapeHtml(title)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></div>`).join("");
+  }
+  function renderModules(modules) {
+    $("#modules").innerHTML = modules.map(module => {
+      const status = !module.enabled ? ["Выключен","off"] : module.has_issue ? ["Ошибка","bad"] : ["Работает","good"];
+      const db = module.database;
+      return `<article class="module-card"><div class="module-card-head"><h3>${escapeHtml(module.name || module.id)}</h3><span class="status ${status[1]}">${status[0]}</span></div><p>${escapeHtml(module.description || "")}</p><div class="meta-grid"><div>Последний успех<b>${escapeHtml(date(module.last_success_at))}</b></div><div>Интервал<b>${module.interval_seconds ? `${number(module.interval_seconds)} сек.` : "—"}</b></div><div>Длительность цикла<b>${module.last_run_duration_ms == null ? "—" : `${number(module.last_run_duration_ms)} мс`}</b></div><div>Последняя ошибка<b>${escapeHtml(module.last_error || "нет")}</b></div><div>Файл БД<b>${escapeHtml(db ? bytes(db.size_bytes) : "не открыт")}</b></div><div>Таблиц<b>${db ? number(db.table_count) : "—"}</b></div></div></article>`;
+    }).join("") || '<div class="empty">Модули не зарегистрированы.</div>';
+  }
+  function renderDatabases(data) {
+    const rows = [["Общая база",data.core],...(data.modules || []).map(module => [module.name || module.id,module.database])];
+    $("#databases").innerHTML = `<div class="table-wrap"><table><thead><tr><th>База</th><th>Размер файлов</th><th>Логический размер</th><th>Таблицы</th><th>Файлы</th></tr></thead><tbody>${rows.map(([name,db]) => `<tr><td>${escapeHtml(name)}</td><td>${escapeHtml(bytes(db?.size_bytes))}</td><td>${escapeHtml(bytes(db?.logical_size_bytes))}</td><td>${escapeHtml((db?.tables || []).join(", ") || "—")}</td><td>${escapeHtml((db?.files || []).map(file => `${file.name} (${bytes(file.size_bytes)})`).join("; ") || "нет")}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+  function table(headers, rows) { if (!rows?.length) return '<div class="empty">Пока нет данных.</div>'; return `<div class="table-wrap"><table><thead><tr>${headers.map(x => `<th>${escapeHtml(x)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`; }
+  function renderRequests(requests) {
+    $("#request-summary").innerHTML = [["Всего запросов",number(requests.total_requests)],["2xx",number(requests.by_status?.["2xx"] || 0)],["4xx / 5xx",number((requests.by_status?.["4xx"] || 0)+(requests.by_status?.["5xx"] || 0))],["Время сбора",`${number(requests.uptime_seconds || 0)} сек.`]].map(([label,value]) => `<div class="card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join("");
+    $("#request-routes").innerHTML = table(["Маршрут","Запросы","Ошибки","Среднее","Максимум"],(requests.routes || []).map(row => [row.route,number(row.requests),number(row.errors),`${number(row.average_duration_ms)} мс`,`${number(row.max_duration_ms)} мс`]));
+    $("#request-recent").innerHTML = table(["Время","Метод","Маршрут","Код","Длительность"],(requests.recent || []).slice(0,40).map(row => [date(row.at),row.method,row.route,number(row.status),`${number(row.duration_ms)} мс`]));
+  }
+  async function loadLogs() {
+    try { const data = await api(`/api/debug/logs?limit=${encodeURIComponent($("#log-limit").value)}`); $("#logs").innerHTML = (data.files || []).map((file,index) => `<details class="log-file" ${index === 0 ? "open" : ""}><summary>${escapeHtml(file.name)} · ${escapeHtml(bytes(file.size_bytes))} · ${escapeHtml(date(file.modified_at))}</summary><div class="log-lines"><pre>${escapeHtml((file.lines || []).join("\n") || "Файл пуст.")}</pre></div></details>`).join("") || '<div class="empty">Файлы логов пока не созданы.</div>'; }
+    catch (error) { $("#logs").innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`; }
+  }
+  async function loadOverview() {
+    try { const data = await api("/api/debug/overview"); renderServer(data.server); renderModules(data.modules || []); renderDatabases(data.databases || {}); renderRequests(data.requests || {}); $("#updated").textContent = `Обновлено: ${date(data.generated_at)}`; $("#load-error").textContent = ""; return true; }
+    catch (error) { if (error.status === 401 || error.status === 404) showLogin(); else $("#load-error").textContent = error.message; return false; }
+  }
+  async function startDashboard() { showDashboard(); const ok = await loadOverview(); if (!ok) return; await loadLogs(); clearInterval(state.timer); state.timer = setInterval(async () => { await loadOverview(); if (!$("#tab-logs").hidden) await loadLogs(); },10000); }
+  $("#login-form").addEventListener("submit",async event => { event.preventDefault(); $("#login-error").textContent = ""; try { await api("/api/debug/login",{method:"POST",body:JSON.stringify({password:$("#password").value})}); $("#password").value = ""; await startDashboard(); } catch(error) { $("#login-error").textContent = error.message; } });
+  $("#refresh").addEventListener("click",async () => { await loadOverview(); if (!$("#tab-logs").hidden) await loadLogs(); });
+  $("#logs-refresh").addEventListener("click",loadLogs);
+  $("#logout").addEventListener("click",async () => { await api("/api/debug/logout",{method:"POST"}).catch(() => {}); showLogin(); });
+  document.querySelectorAll("[data-tab]").forEach(button => button.addEventListener("click",() => { document.querySelectorAll("[data-tab]").forEach(item => item.classList.toggle("active",item === button)); document.querySelectorAll(".tab-panel").forEach(panel => {panel.hidden = panel.id !== `tab-${button.dataset.tab}`;}); if (button.dataset.tab === "logs") loadLogs(); }));
+  api("/api/debug/session").then(data => { if (data.authenticated) startDashboard(); else showLogin(); }).catch(() => showLogin());
+})();
