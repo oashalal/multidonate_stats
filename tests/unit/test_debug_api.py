@@ -26,7 +26,7 @@ class FakeModule:
         self.last_run_duration_ms = 12.5
         self.interval_seconds = 60
         self.db_path = path
-        self.db_connection = sqlite3.connect(path)
+        self.db_connection = sqlite3.connect(path, check_same_thread=False)
         self.db_connection.execute("CREATE TABLE example(id INTEGER PRIMARY KEY)")
         self.db_connection.commit()
         self.db = SimpleNamespace(path=path, db=self.db_connection, _db=self.db_connection)
@@ -52,7 +52,7 @@ class DebugApiTests(unittest.TestCase):
         self.log_dir.mkdir()
         (self.log_dir / "collector.log").write_text("normal log line\nlsid=my-secret\n", encoding="utf-8")
         self.core_path = self.root / "core.sqlite3"
-        self.core_connection = sqlite3.connect(self.core_path)
+        self.core_connection = sqlite3.connect(self.core_path, check_same_thread=False)
         self.core_connection.execute("CREATE TABLE core_sample(id INTEGER PRIMARY KEY)")
         self.core_connection.execute(
             "CREATE TABLE collection_runs(id INTEGER PRIMARY KEY, module TEXT, started_at TEXT, finished_at TEXT, status TEXT, message TEXT)"
