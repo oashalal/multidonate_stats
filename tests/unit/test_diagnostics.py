@@ -5,11 +5,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.web.diagnostics import RequestMetrics
+from app.web.diagnostics import RequestMetrics, route_metric_template
 from app.web.debug import DebugSessionStore, LoginRateLimiter, _database_info, _read_log_files
 
 
 class RequestMetricsTests(unittest.TestCase):
+    def test_unmatched_route_never_records_raw_path(self):
+        route = type("Route", (), {"path": None})()
+        self.assertEqual(route_metric_template(route), "<unmatched>")
+        self.assertEqual(route_metric_template(None), "<unmatched>")
+        matched = type("Route", (), {"path": "/api/players/{login}"})()
+        self.assertEqual(route_metric_template(matched), "/api/players/{login}")
+
     def test_groups_routes_and_statuses_without_query_strings(self):
         metrics = RequestMetrics(recent_limit=3)
         metrics.record("get", "/api/players/{login}", 200, 10)
