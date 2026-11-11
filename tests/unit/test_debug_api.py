@@ -112,7 +112,7 @@ class DebugApiTests(unittest.TestCase):
         self.assertEqual(data["server"]["version"], self.app.version)
         self.assertEqual(data["server"]["started_at"], self.app.state.started_at)
         self.assertEqual(data["modules"][0]["id"], "fake")
-        self.assertIn("fake", [row["name"].replace(".sqlite3", "") for row in data["databases"]["modules"]])
+        self.assertIn("fake.sqlite3", [row["database"]["name"] for row in data["databases"]["modules"]])
         self.assertIn("core_sample", data["databases"]["core"]["tables"])
 
         logs = self.client.get("/api/debug/logs")
