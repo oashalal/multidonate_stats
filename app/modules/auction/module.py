@@ -441,8 +441,10 @@ class AuctionModule(BaseModule):
                  observed_at, observed_at),
             )
 
-    async def search_items(self, query: str = "", limit: int = 20) -> dict[str, Any]:
-        """Search only item IDs that have appeared in a listing or public price history."""
+    async def search_items(
+        self, query: str = "", limit: int = 20, rarity: str = "", slot: str = ""
+    ) -> dict[str, Any]:
+        """Search observed item IDs with optional rarity and equipment-type filters."""
         db = self.db.db
         rows = db.execute(
             """WITH observed AS (
@@ -471,6 +473,12 @@ class AuctionModule(BaseModule):
         ).fetchall()
 
         normalized_query = str(query or "").strip().casefold().replace("ё", "е")
+        normalized_rarity = str(rarity or "").strip().casefold()
+        normalized_slot = str(slot or "").strip().casefold()
+        facets = {
+            "rarities": sorted({str(row["rarity"]) for row in rows if row["rarity"]}),
+            "slots": sorted({str(row["slot"]) for row in rows if row["slot"]}),
+        }
         found = []
         for row in rows:
             item = dict(row)
@@ -478,10 +486,44 @@ class AuctionModule(BaseModule):
                 haystack = f'{item.get("name") or ""} {item.get("item_id") or ""}'.casefold().replace("ё", "е")
                 if normalized_query not in haystack:
                     continue
+            if normalized_rarity and str(item.get("rarity") or "").casefold() != normalized_rarity:
+                continue
+            if normalized_slot and str(item.get("slot") or "").casefold() != normalized_slot:
+                continue
             found.append(item)
 
         safe_limit = max(1, min(int(limit), 100))
-        return {"query": str(query or ""), "total": len(found), "items": found[:safe_limit]}
+        return {
+            "query": str(query or ""),
+            "rarity": str(rarity or ""),
+            "slot": str(slot or ""),
+            "total": len(found),
+            "filters": facets,
+            "items": found[:safe_limit],
+        }
+
+    @staticmethod
+    def _enhancement_summary(counts: Any) -> tuple[float | None, bool]:
+        """Return lot-weighted mean level and whether any positive enhancement was seen."""
+        if not isinstance(counts, dict):
+            return None, False
+        weighted_level = 0
+        known_lots = 0
+        has_enhancement = False
+        for raw_level, raw_count in counts.items():
+            try:
+                level = int(raw_level)
+                lot_count = int(raw_count)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if level < 0 or lot_count <= 0:
+                continue
+            weighted_level += level * lot_count
+            known_lots += lot_count
+            if level > 0:
+                has_enhancement = True
+        average = round(weighted_level / known_lots, 2) if known_lots else None
+        return average, has_enhancement
 
     async def item_profile(self, item_id: str, history_limit: int = 1000) -> dict[str, Any]:
         """Return current marketplace aggregates and collector-observed history for one item."""
@@ -547,7 +589,24 @@ class AuctionModule(BaseModule):
                 point["enhancement_counts"] = json.loads(point.pop("enhancement_counts_json"))
             except (ValueError, TypeError):
                 point["enhancement_counts"] = {}
+            point["average_enhancement"], _ = self._enhancement_summary(point["enhancement_counts"])
             history.append(point)
+
+        # Inspect every stored sample, not only the requested chart window, so
+        # enhancement details remain visible after enhanced lots have expired.
+        enhancement_samples = db.execute(
+            "SELECT enhancement_counts_json FROM auction_item_samples WHERE item_id=?",
+            (normalized_id,),
+        ).fetchall()
+        has_enhancement = False
+        for sample_row in enhancement_samples:
+            try:
+                sample_counts = json.loads(sample_row["enhancement_counts_json"])
+            except (ValueError, TypeError):
+                sample_counts = {}
+            if self._enhancement_summary(sample_counts)[1]:
+                has_enhancement = True
+                break
 
         current = dict(current_row)
         current["lot_count"] = int(current["lot_count"] or 0)
@@ -559,6 +618,7 @@ class AuctionModule(BaseModule):
             "item": item,
             "current": current,
             "enhancement_distribution": distribution,
+            "has_enhancement": has_enhancement,
             "history": history,
         }
 
