@@ -23,7 +23,7 @@ class DebugSettingsTests(unittest.TestCase):
             Settings(game_lsid="x", game_channel="c", debug_session_ttl_seconds=86401)
 
     def test_boolean_environment_parser_accepts_explicit_values(self):
-        self.assertTrue(_env_bool("TEST_FLAG", default=True) if False else _env_bool_from_value("yes"))
+        self.assertTrue(_env_bool_from_value("yes"))
         self.assertFalse(_env_bool_from_value("off"))
         with self.assertRaises(ValueError):
             _env_bool_from_value("sometimes")
