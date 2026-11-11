@@ -1,10 +1,13 @@
 function renderAuction(data) {
   const lots = data.lots || [];
-  const items = data.items || [];
   const counts = data.counts || {};
   let html = '<section class="panel content-panel auction-item-browser">';
   html += '<div class="panel-head"><div><h2>Статистика предмета</h2><p>Поиск по предметам, которые хотя бы раз встречались в данных аукциона</p></div><span class="count-chip">' + numberText(counts.catalog_items || items.length) + '</span></div>';
   html += '<label class="search auction-item-search"><span>⌕</span><input id="auction-item-search" type="search" placeholder="Название предмета или ID…" autocomplete="off"></label>';
+  html += '<div class="auction-item-filters">';
+  html += '<label><span>Редкость</span><select id="auction-item-rarity"><option value="">Все редкости</option></select></label>';
+  html += '<label><span>Тип</span><select id="auction-item-slot"><option value="">Все типы</option></select></label>';
+  html += '</div>';
   html += '<div id="auction-item-results" class="auction-item-results">' + empty("Загружаем список предметов…") + '</div>';
   html += '<div id="auction-item-profile" class="auction-item-profile">' + empty("Выбери предмет", "Здесь появятся текущие цены, распределение заточки и история наблюдений.") + '</div></section>';
 
@@ -17,14 +20,6 @@ function renderAuction(data) {
     { label: "Улучшение", render: r => r.enhancement == null ? "—" : "+" + escapeHtml(r.enhancement) },
   ], lots, "На аукционе пока нет объявлений.") + '</section>';
 
-  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Каталог предметов</h2><p>Предметы, которые встречались в аукционе</p></div><span class="count-chip">' + numberText(counts.catalog_items || items.length) + '</span></div><div class="item-grid">';
-  html += items.slice(0, 36).map(item =>
-    '<button type="button" class="item-card auction-item-card" data-auction-item="' + escapeHtml(item.item_id) + '">' +
-    '<strong>' + escapeHtml(item.name || item.item_id) + '</strong>' +
-    '<span>' + escapeHtml(RARITY_LABELS[item.rarity] || item.rarity || "") + '</span>' +
-    '<small>' + escapeHtml(SLOT_LABELS[item.slot] || item.slot || "") + '</small></button>'
-  ).join("") || empty("Каталог пока пуст.");
-  html += '</div></section>';
   return html;
 }
 
@@ -37,7 +32,7 @@ function auctionLineChart(points, key, title, suffix) {
   })).filter(point => Number.isFinite(point.time) && Number.isFinite(point.value));
   if (!series.length) return empty("Нет данных для графика «" + title.toLowerCase() + "».");
 
-  const width = 760, height = 210, left = 55, right = 18, top = 16, bottom = 34;
+  const width = 760, height = 164, left = 48, right = 12, top = 10, bottom = 27;
   let min = Math.min.apply(null, series.map(point => point.value));
   let max = Math.max.apply(null, series.map(point => point.value));
   if (min === max) {
@@ -58,9 +53,9 @@ function auctionLineChart(points, key, title, suffix) {
   ).join(" ");
 
   let grid = "";
-  for (let index = 0; index < 5; index++) {
-    const value = max - (max - min) * index / 4;
-    const yy = top + plotHeight * index / 4;
+  for (let index = 0; index < 4; index++) {
+    const value = max - (max - min) * index / 3;
+    const yy = top + plotHeight * index / 3;
     grid += '<g><line x1="' + left + '" y1="' + yy + '" x2="' + (width-right) + '" y2="' + yy + '" class="auction-chart-gridline"/>';
     grid += '<text x="' + (left-9) + '" y="' + (yy+4) + '" text-anchor="end" class="auction-chart-axis">' + escapeHtml(numberText(value)) + '</text></g>';
   }
@@ -89,6 +84,7 @@ function renderAuctionItemProfile(profile) {
   const current = profile.current || {};
   const distribution = profile.enhancement_distribution || [];
   const history = profile.history || [];
+  const hasEnhancement = Boolean(profile.has_enhancement);
 
   let enhancementHtml = "";
   if (distribution.length) {
@@ -118,18 +114,45 @@ function renderAuctionItemProfile(profile) {
   html += metric("Точек истории", numberText(history.length));
   html += '</div>';
 
-  html += '<div class="auction-enhancements"><div class="section-heading"><span class="section-icon">✦</span><div><h3>Лоты по уровню заточки</h3><p>Количество активных объявлений на каждом уровне</p></div></div>';
-  html += '<div class="auction-enhancement-grid">' + enhancementHtml + '</div></div>';
+  if (hasEnhancement) {
+    html += '<div class="auction-enhancements"><div class="section-heading"><span class="section-icon">✦</span><div><h3>Лоты по уровню заточки</h3><p>Количество активных объявлений на каждом уровне</p></div></div>';
+    html += '<div class="auction-enhancement-grid">' + enhancementHtml + '</div></div>';
+  }
 
   html += '<div class="auction-charts"><div class="section-heading"><span class="section-icon">⌁</span><div><h3>История аукциона</h3><p>Изменение наблюдаемой средней цены и количества лотов</p></div></div>';
   if (history.length) {
-    html += auctionLineChart(history, "average_price", "Средняя цена за штуку");
-    html += auctionLineChart(history, "active_lots", "Количество активных лотов", " лотов");
+    const charts = [
+      auctionLineChart(history, "average_price", "Средняя цена за штуку"),
+      auctionLineChart(history, "active_lots", "Количество активных лотов", " лотов"),
+    ];
+    if (hasEnhancement) {
+      charts.push(auctionLineChart(history, "average_enhancement", "Средний уровень заточки", " ур."));
+    }
+    html += '<div class="auction-chart-grid">' + charts.join("") + '</div>';
   } else {
     html += empty("Исторические срезы пока не накоплены", "Графики начнут строиться после первого успешного сбора этой версии. Старые наблюдения не содержали временных агрегатов.");
   }
-  html += '<p class="auction-history-note">Это история наблюдений за выставленными лотами, а не история завершённых сделок. Одинаковые состояния не дублируются.</p></div></div>';
+  html += '<p class="auction-history-note">Средний уровень заточки рассчитан по лотам, для которых уровень известен; объявления без значения не считаются за +0. Это история наблюдений за выставленными лотами, а не история завершённых сделок. Одинаковые состояния не дублируются.</p></div></div>';
   return html;
+}
+
+function updateAuctionItemFilterOptions(filters, root) {
+  const raritySelect = $("#auction-item-rarity", root);
+  const slotSelect = $("#auction-item-slot", root);
+  if (!raritySelect || !slotSelect) return;
+
+  const rarityValue = raritySelect.value;
+  const slotValue = slotSelect.value;
+  const rarities = (filters && filters.rarities) || [];
+  const slots = (filters && filters.slots) || [];
+  raritySelect.innerHTML = '<option value="">Все редкости</option>' + rarities.map(value =>
+    '<option value="' + escapeHtml(value) + '">' + escapeHtml(RARITY_LABELS[value] || value) + '</option>'
+  ).join("");
+  slotSelect.innerHTML = '<option value="">Все типы</option>' + slots.map(value =>
+    '<option value="' + escapeHtml(value) + '">' + escapeHtml(SLOT_LABELS[value] || value) + '</option>'
+  ).join("");
+  if (rarities.includes(rarityValue)) raritySelect.value = rarityValue;
+  if (slots.includes(slotValue)) slotSelect.value = slotValue;
 }
 
 async function loadAuctionItemSearch(query, root) {
@@ -138,8 +161,14 @@ async function loadAuctionItemSearch(query, root) {
   const seq = ++state.seq.auctionSearch;
   results.innerHTML = '<div class="empty">Ищем предметы…</div>';
   try {
-    const response = await api("/api/modules/auction/items?q=" + encodeURIComponent(query || "") + "&limit=16");
+    const params = new URLSearchParams({ q: query || "", limit: "16" });
+    const rarity = $("#auction-item-rarity", root)?.value || "";
+    const slot = $("#auction-item-slot", root)?.value || "";
+    if (rarity) params.set("rarity", rarity);
+    if (slot) params.set("slot", slot);
+    const response = await api("/api/modules/auction/items?" + params.toString());
     if (seq !== state.seq.auctionSearch || !root.isConnected) return;
+    updateAuctionItemFilterOptions(response.filters, root);
     const items = response.items || [];
     if (!items.length) {
       results.innerHTML = empty(query ? "Ничего не найдено" : "Предметы пока не встречались", query ? "Попробуй другое название или ID." : "");
@@ -179,6 +208,10 @@ function bindAuctionItemControls(root) {
     clearTimeout(state.auctionItemTimer);
     const query = input.value;
     state.auctionItemTimer = setTimeout(() => loadAuctionItemSearch(query, root), 220);
+  });
+  ["#auction-item-rarity", "#auction-item-slot"].forEach(selector => {
+    const select = $(selector, root);
+    if (select) select.addEventListener("change", () => loadAuctionItemSearch(input.value, root));
   });
   if (!root.__auctionItemClickBound) {
     root.addEventListener("click", event => {
