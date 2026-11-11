@@ -135,7 +135,7 @@ Read-only сборщик и веб-интерфейс общей статист�
 | GET /api/modules/{module_id}/players/{login} | Профиль игрока в одном модуле |
 | GET /api/players?q=&limit=100&offset=0 | Поиск и постраничный список игроков |
 | GET /api/players/{login} | Сводный профиль игрока |
-| GET /api/modules/auction/items?q=&limit=20 | Поиск предметов аукциона |
+| GET /api/modules/auction/items?q=&limit=20&rarity=&slot= | Поиск предметов аукциона с фильтрами редкости и типа |
 | GET /api/modules/auction/items/{item_id}?history_limit=1000 | Текущая статистика и история предмета |
 
 Границы query-параметров проверяет backend. Не используй маршрут по предположению: актуальный контракт задаётся в app/web/api.py.

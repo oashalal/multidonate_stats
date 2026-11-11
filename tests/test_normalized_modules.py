@@ -82,10 +82,19 @@ class NormalizedModuleTests(unittest.TestCase):
             self.assertEqual(item_profile["current"]["max_price"], 50)
             self.assertEqual(item_profile["current"]["total_quantity"], 2)
             self.assertEqual(item_profile["enhancement_distribution"], [{"enhancement": 3, "lot_count": 1}])
+            self.assertTrue(item_profile["has_enhancement"])
             self.assertEqual(len(item_profile["history"]), 1)
             self.assertEqual(item_profile["history"][0]["active_lots"], 1)
             self.assertEqual(item_profile["history"][0]["average_price"], 50)
+            self.assertEqual(item_profile["history"][0]["average_enhancement"], 3)
             self.assertEqual((await auction.search_items("TEST SW"))["items"][0]["item_id"], "gladius")
+            filtered = await auction.search_items("", 20, "common", "weapon")
+            self.assertEqual(filtered["total"], 1)
+            self.assertEqual(filtered["items"][0]["item_id"], "gladius")
+            self.assertEqual(filtered["filters"]["rarities"], ["common"])
+            self.assertEqual(filtered["filters"]["slots"], ["weapon"])
+            self.assertEqual((await auction.search_items("", 20, "rare", "weapon"))["total"], 0)
+            self.assertEqual((await auction.search_items("", 20, "common", "armor"))["total"], 0)
 
             # Unchanged polling does not add duplicate chart points.
             await auction._ingest_auction(public_auction)
@@ -105,6 +114,7 @@ class NormalizedModuleTests(unittest.TestCase):
             self.assertEqual(weighted["current"]["min_price"], 30)
             self.assertEqual(weighted["current"]["max_price"], 50)
             self.assertEqual(weighted["history"][-1]["average_price"], round(130 / 3, 2))
+            self.assertEqual(weighted["history"][-1]["average_enhancement"], 2)
 
             changed = json.loads(json.dumps(with_second_lot))
             changed["lots"][0]["p"] = 150
@@ -112,12 +122,15 @@ class NormalizedModuleTests(unittest.TestCase):
             await auction._ingest_auction(changed)
             changed_profile = await auction.item_profile("gladius")
             self.assertAlmostEqual(changed_profile["current"]["average_price"], 60, places=2)
+            self.assertEqual(changed_profile["history"][-1]["average_enhancement"], 3)
             self.assertEqual(len(changed_profile["history"]), 3)
 
             # When the listing disappears, the current state becomes zero and the chart records it.
             await auction._ingest_auction({"lots": []})
             ended = await auction.item_profile("gladius")
             self.assertEqual(ended["current"]["lot_count"], 0)
+            self.assertTrue(ended["has_enhancement"])
+            self.assertIsNone(ended["history"][-1]["average_enhancement"])
             self.assertEqual(ended["history"][-1]["active_lots"], 0)
             self.assertEqual(len(ended["history"]), 4)
 
