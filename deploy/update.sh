@@ -3,7 +3,7 @@ set -Eeuo pipefail
 APP_DIR="${APP_DIR:-/opt/multidonate-stats}"
 BRANCH="${DEPLOY_BRANCH:-prod}"
 SERVICE="${SERVICE_NAME:-multidonate-stats}"
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8088/api/status}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:80/api/status}"
 exec 9>/run/lock/multidonate-stats-update.lock
 flock -n 9 || { echo "Update already running; skip."; exit 0; }
 git_cmd() { git -c "safe.directory=$APP_DIR" -C "$APP_DIR" "$@"; }
