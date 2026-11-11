@@ -240,10 +240,10 @@ class ChatModuleTests(unittest.TestCase):
 
         self.assertEqual(len(profile["messages"]), 10)
         self.assertEqual(profile["messages"][0]["message_text"], "own message 11")
-        self.assertEqual(profile["messages"][-1]["message_text"], "own message 2")
+        self.assertEqual(profile["messages"][-1]["message_text"], "own message 02")
         self.assertEqual(len(profile["pings"]), 10)
         self.assertEqual(profile["pings"][0]["message_text"], "@alpha ping 11")
-        self.assertEqual(profile["pings"][-1]["message_text"], "@alpha ping 2")
+        self.assertEqual(profile["pings"][-1]["message_text"], "@alpha ping 02")
 
     def test_profile_and_dashboard_aggregate_messages_and_pings(self):
         self.feed("city", [
