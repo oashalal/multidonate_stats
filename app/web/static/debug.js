@@ -28,10 +28,91 @@
     $("#databases").innerHTML = `<div class="table-wrap"><table><thead><tr><th>База</th><th>Размер файлов</th><th>Логический размер</th><th>Таблицы</th><th>Файлы</th></tr></thead><tbody>${rows.map(([name,db]) => `<tr><td>${escapeHtml(name)}</td><td>${escapeHtml(bytes(db?.size_bytes))}</td><td>${escapeHtml(bytes(db?.logical_size_bytes))}</td><td>${escapeHtml((db?.tables || []).join(", ") || "—")}</td><td>${escapeHtml((db?.files || []).map(file => `${file.name} (${bytes(file.size_bytes)})`).join("; ") || "нет")}</td></tr>`).join("")}</tbody></table></div>`;
   }
   function table(headers, rows) { if (!rows?.length) return '<div class="empty">Пока нет данных.</div>'; return `<div class="table-wrap"><table><thead><tr>${headers.map(x => `<th>${escapeHtml(x)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`; }
+  function renderRequestLatencyChart(points) {
+    const rows = Array.isArray(points) ? points : [];
+    const values = rows.map((row, index) => ({
+      index,
+      average: row.average_duration_ms == null ? null : Math.max(0, Number(row.average_duration_ms) || 0),
+      count: Number(row.requests) || 0,
+      at: row.at,
+    }));
+    const actual = values.filter(point => point.average !== null);
+    if (!actual.length) {
+      $("#request-latency-chart").innerHTML = '<div class="empty">Пока недостаточно запросов для построения графика.</div>';
+      return;
+    }
+    const max = Math.max(5, ...actual.map(point => point.average));
+    const width = 900, height = 190, left = 48, right = 14, top = 14, bottom = 34;
+    const plotWidth = width - left - right, plotHeight = height - top - bottom;
+    const x = index => left + (values.length <= 1 ? 0 : index * plotWidth / (values.length - 1));
+    const y = value => top + (1 - value / max) * plotHeight;
+    const segments = [];
+    let segment = [];
+    for (const point of values) {
+      if (point.average === null) {
+        if (segment.length) segments.push(segment);
+        segment = [];
+      } else {
+        segment.push(point);
+      }
+    }
+    if (segment.length) segments.push(segment);
+    const lines = segments.map(group =>
+      group.map(point => `${x(point.index).toFixed(1)},${y(point.average).toFixed(1)}`).join(" ")
+    ).filter(Boolean).map(pointsText => `<polyline class="request-latency-line" points="${pointsText}"/>`).join("");
+    const dots = actual.map(point => {
+      const stamp = new Date(point.at);
+      const label = Number.isNaN(stamp.getTime()) ? String(point.at || "") : stamp.toLocaleString("ru-RU");
+      return `<circle class="request-latency-dot" cx="${x(point.index).toFixed(1)}" cy="${y(point.average).toFixed(1)}" r="3.2"><title>${escapeHtml(label)} · ${number(point.average)} мс · ${number(point.count)} запросов</title></circle>`;
+    }).join("");
+    const grid = [0, 0.5, 1].map(part => {
+      const gy = top + part * plotHeight;
+      return `<line x1="${left}" y1="${gy}" x2="${width-right}" y2="${gy}" class="perf-grid"/><text x="${left-9}" y="${gy+4}" text-anchor="end" class="perf-axis">${number(Math.round(max * (1-part)))} мс</text>`;
+    }).join("");
+    const timeLabel = value => {
+      const stamp = new Date(value);
+      return Number.isNaN(stamp.getTime()) ? "—" : stamp.toLocaleTimeString("ru-RU", {hour:"2-digit",minute:"2-digit"});
+    };
+    const first = rows[0]?.at, last = rows[rows.length - 1]?.at;
+    $("#request-latency-chart").innerHTML = `<div class="perf-chart-scroll"><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Среднее время ответа по минутам за последний час">
+      ${grid}${lines}${dots}
+      <text x="${left}" y="${height-7}" class="perf-axis">${escapeHtml(timeLabel(first))}</text>
+      <text x="${width-right}" y="${height-7}" text-anchor="end" class="perf-axis">${escapeHtml(timeLabel(last))}</text>
+    </svg></div>`;
+  }
+
   function renderRequests(requests) {
-    $("#request-summary").innerHTML = [["Всего запросов",number(requests.total_requests)],["2xx",number(requests.by_status?.["2xx"] || 0)],["4xx / 5xx",number((requests.by_status?.["4xx"] || 0)+(requests.by_status?.["5xx"] || 0))],["Время сбора",`${number(requests.uptime_seconds || 0)} сек.`]].map(([label,value]) => `<div class="card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join("");
-    $("#request-routes").innerHTML = table(["Маршрут","Запросы","Ошибки","Среднее","Максимум"],(requests.routes || []).map(row => [row.route,number(row.requests),number(row.errors),`${number(row.average_duration_ms)} мс`,`${number(row.max_duration_ms)} мс`]));
-    $("#request-recent").innerHTML = table(["Время","Метод","Маршрут","Код","Длительность"],(requests.recent || []).slice(0,40).map(row => [date(row.at),row.method,row.route,number(row.status),`${number(row.duration_ms)} мс`]));
+    const latency = requests.latency || {};
+    const fmt = value => value == null ? "—" : `${number(value)} мс`;
+    const summary = [
+      ["Всего запросов", number(requests.total_requests)],
+      ["2xx", number(requests.by_status?.["2xx"] || 0)],
+      ["4xx / 5xx", number((requests.by_status?.["4xx"] || 0) + (requests.by_status?.["5xx"] || 0))],
+      ["Среднее за выборку", fmt(latency.window_average_duration_ms)],
+      ["P50", fmt(latency.p50_duration_ms)],
+      ["P95", fmt(latency.p95_duration_ms)],
+      ["Максимум за выборку", fmt(latency.window_max_duration_ms)],
+      ["Среднее с запуска", fmt(latency.average_since_start_ms ?? requests.average_since_start_ms)],
+      ["Максимум с запуска", fmt(latency.max_since_start_duration_ms)],
+      ["Запросов в выборке", `${number(latency.sample_count || 0)} / ${number(latency.sample_limit || 0)}`],
+      ["Время работы", `${number(requests.uptime_seconds || 0)} сек.`],
+    ];
+    $("#request-summary").innerHTML = summary.map(([label,value]) =>
+      `<div class="card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
+    ).join("");
+    renderRequestLatencyChart(requests.latency_timeline);
+    $("#request-routes").innerHTML = table(
+      ["Маршрут","Запросы","Ошибки","В выборке","Среднее за всё время","Среднее за выборку","P50","P95","Максимум за всё время","Максимум за выборку"],
+      (requests.routes || []).map(row => [
+        row.route, number(row.requests), number(row.errors), number(row.window_sample_count),
+        fmt(row.average_duration_ms), fmt(row.window_average_duration_ms),
+        fmt(row.p50_duration_ms), fmt(row.p95_duration_ms), fmt(row.max_duration_ms), fmt(row.window_max_duration_ms),
+      ])
+    );
+    $("#request-recent").innerHTML = table(
+      ["Время","Метод","Маршрут","Код","Длительность"],
+      (requests.recent || []).slice(0,40).map(row => [date(row.at),row.method,row.route,number(row.status),fmt(row.duration_ms)])
+    );
   }
   function renderPerformance(performance) {
     const modules = performance.modules || {};

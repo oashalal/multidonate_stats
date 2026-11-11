@@ -31,6 +31,21 @@ class RequestMetricsTests(unittest.TestCase):
         self.assertEqual(players["requests"], 2)
         self.assertEqual(players["errors"], 1)
         self.assertEqual(players["average_duration_ms"], 20)
+        self.assertEqual(players["window_average_duration_ms"], 20)
+        self.assertEqual(players["p50_duration_ms"], 10)
+        self.assertEqual(players["p95_duration_ms"], 30)
+        self.assertEqual(players["window_max_duration_ms"], 30)
+        self.assertEqual(players["max_duration_ms"], 30)
+        self.assertEqual(players["window_sample_count"], 2)
+        self.assertEqual(snapshot["latency"]["sample_count"], 3)
+        self.assertEqual(snapshot["latency"]["p95_duration_ms"], 30)
+        self.assertEqual(snapshot["latency"]["window_average_duration_ms"], round(44 / 3, 2))
+        self.assertEqual(len(snapshot["latency_timeline"]), 60)
+        active_buckets = [point for point in snapshot["latency_timeline"] if point["requests"]]
+        self.assertEqual(sum(point["requests"] for point in active_buckets), 3)
+        weighted_average = sum(point["average_duration_ms"] * point["requests"] for point in active_buckets) / 3
+        self.assertEqual(round(weighted_average, 2), round(44 / 3, 2))
+        self.assertEqual(snapshot["latency"]["max_since_start_duration_ms"], 30)
         self.assertNotIn("token=", str(snapshot))
 
     def test_recent_requests_are_bounded(self):
@@ -39,6 +54,44 @@ class RequestMetricsTests(unittest.TestCase):
             metrics.record("GET", "/health", status, 1)
         recent = metrics.snapshot()["recent"]
         self.assertEqual([item["status"] for item in recent], [202, 201])
+
+
+    def test_latency_samples_are_bounded_and_percentiles_use_recent_window(self):
+        metrics = RequestMetrics(sample_limit=3, timeline_minutes=5)
+        for duration in (1, 2, 3, 4):
+            metrics.record("GET", "/health", 200, duration)
+
+        snapshot = metrics.snapshot()
+        self.assertEqual(snapshot["total_requests"], 4)
+        self.assertEqual(snapshot["latency"]["sample_count"], 3)
+        self.assertEqual(snapshot["latency"]["window_average_duration_ms"], 3)
+        self.assertEqual(snapshot["latency"]["p50_duration_ms"], 3)
+        self.assertEqual(snapshot["latency"]["p95_duration_ms"], 4)
+        self.assertEqual(snapshot["latency"]["window_max_duration_ms"], 4)
+        self.assertEqual(snapshot["latency"]["max_since_start_duration_ms"], 4)
+        self.assertEqual(snapshot["routes"][0]["requests"], 4)
+        self.assertEqual(snapshot["routes"][0]["window_sample_count"], 3)
+        self.assertEqual(len(snapshot["latency_timeline"]), 5)
+        self.assertEqual(snapshot["latency_timeline"][-1]["requests"], 4)
+
+    def test_old_minute_buckets_are_dropped_from_the_latency_timeline(self):
+        from unittest.mock import patch
+        from datetime import datetime, timezone
+
+        metrics = RequestMetrics(timeline_minutes=2)
+        older = datetime(2026, 11, 11, 10, 0, tzinfo=timezone.utc)
+        current = datetime(2026, 11, 11, 10, 10, tzinfo=timezone.utc)
+        with patch("app.web.diagnostics.datetime") as clock:
+            clock.now.return_value = older
+            clock.fromtimestamp = datetime.fromtimestamp
+            metrics.record("GET", "/first", 200, 100)
+            clock.now.return_value = current
+            metrics.record("GET", "/second", 200, 200)
+            snapshot = metrics.snapshot()
+
+        self.assertEqual([point["requests"] for point in snapshot["latency_timeline"]], [0, 1])
+        self.assertEqual(snapshot["latency_timeline"][-1]["average_duration_ms"], 200)
+
 
 
 class DatabaseDiagnosticsTests(unittest.TestCase):

@@ -71,6 +71,7 @@ class DebugApiTests(unittest.TestCase):
         self.app.state.started_at = "2026-11-11T10:00:00+00:00"
         self.app.state.request_metrics = RequestMetrics()
         self.app.state.performance_metrics = CollectorPerformanceMetrics()
+        self.app.state.request_metrics.record("GET", "/api/example", 200, 18.5)
         self.settings = SimpleNamespace(
             debug_password="correct horse battery",
             debug_session_ttl_seconds=3600,
@@ -124,6 +125,10 @@ class DebugApiTests(unittest.TestCase):
         self.assertEqual(data["modules"][0]["last_run"]["status"], "ok")
         self.assertIn("event_loop", data["performance"])
         self.assertEqual(data["performance"]["modules"], {})
+        self.assertEqual(data["requests"]["latency"]["sample_count"], 1)
+        self.assertEqual(data["requests"]["latency"]["p95_duration_ms"], 18.5)
+        self.assertEqual(data["requests"]["latency"]["max_since_start_duration_ms"], 18.5)
+        self.assertEqual(len(data["requests"]["latency_timeline"]), 60)
         self.assertIn("fake.sqlite3", [row["database"]["name"] for row in data["databases"]["modules"]])
         self.assertIn("core_sample", data["databases"]["core"]["tables"])
 
