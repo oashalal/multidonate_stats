@@ -42,3 +42,9 @@ class RequestMetrics:
                 routes.append({"route": route, "requests": requests, "errors": int(values["errors"]), "average_duration_ms": round(float(values["total_duration_ms"]) / max(1, requests), 2), "max_duration_ms": round(float(values["max_duration_ms"]), 2)})
             routes.sort(key=lambda item: (-item["requests"], item["route"]))
             return {"total_requests": self._total, "by_status": dict(sorted(self._by_status.items())), "routes": routes, "recent": list(reversed(self._recent)), "uptime_seconds": round(max(0.0, time.monotonic() - self.started_monotonic), 1), "started_at": self.started_at}
+
+
+def route_metric_template(route: Any) -> str:
+    """Return a router template; never fall back to an arbitrary request URL path."""
+    value = getattr(route, "path", None)
+    return value if isinstance(value, str) and value.startswith("/") else "<unmatched>"
