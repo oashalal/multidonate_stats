@@ -305,6 +305,28 @@ class ChatModuleTests(unittest.TestCase):
         self.assertEqual(len(dashboard["timeline"]), 30)
         self.assertGreater(dashboard["storage"]["limit_bytes"], 0)
 
+    def test_chat_normalized_api_accepts_and_validates_timezone(self):
+        class Registry:
+            def all(inner_self):
+                return [self.module]
+
+            def get(inner_self, module_id):
+                return self.module if module_id == "chat" else None
+
+        app = FastAPI()
+        app.include_router(public_router)
+        app.state.module_registry = Registry()
+        client = TestClient(app)
+        try:
+            valid = client.get("/api/modules/chat/normalized?tz=Europe%2FVilnius")
+            invalid = client.get("/api/modules/chat/normalized?tz=Not%2FAZone")
+        finally:
+            client.close()
+
+        self.assertEqual(valid.status_code, 200)
+        self.assertEqual(len(valid.json()["timeline"]), 30)
+        self.assertEqual(invalid.status_code, 400)
+
     def test_public_player_api_exposes_chat_section_for_known_sender(self):
         self.feed("city", [
             {"id": 31, "l": "alpha", "n": "Alpha", "t": "message @beta", "at": 1794268800000}
