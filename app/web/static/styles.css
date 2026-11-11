@@ -227,11 +227,11 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .auction-chart-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(270px,1fr)); gap: 8px; align-items: start; }
 .auction-chart-card { min-width: 0; padding: 8px 9px 4px; border: 1px solid var(--border); border-radius: 9px; background: rgba(12,19,28,.36); }
 .auction-chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.auction-chart-head h4 { margin: 0; font-size: 10px; }
-.auction-chart-head span { color: var(--muted); font-size: 8px; }
+.auction-chart-head h4 { margin: 0; font-size: 13px; }
+.auction-chart-head span { color: var(--muted); font-size: 11px; }
 .auction-line-chart { display: block; width: 100%; height: auto; margin-top: 4px; overflow: visible; color: var(--accent-strong); }
 .auction-chart-gridline { stroke: var(--border); stroke-width: 1; }
-.auction-chart-axis { fill: var(--muted); font-size: 10px; }
+.auction-chart-axis { fill: var(--muted); font-size: 15px; }
 .auction-chart-line { fill: none; stroke: var(--accent-strong); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
 .auction-chart-dot { fill: var(--accent); stroke: #172233; stroke-width: 1.5; }
 .auction-history-note { margin: 1px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
