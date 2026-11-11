@@ -24,7 +24,19 @@
       <nav class="tabs" aria-label="Разделы диагностики"><button class="tab active" data-tab="modules">Модули</button><button class="tab" data-tab="databases">Базы данных</button><button class="tab" data-tab="requests">Запросы</button><button class="tab" data-tab="performance">Производительность</button><button class="tab" data-tab="logs">Логи</button></nav>
       <section id="tab-modules" class="panel tab-panel"><div class="section-head"><h2>Работа модулей</h2><span>Состояние коллектора</span></div><div id="modules" class="module-grid"></div></section>
       <section id="tab-databases" class="panel tab-panel" hidden><div class="section-head"><h2>Базы данных</h2><span>Размер файлов SQLite, включая WAL/SHM</span></div><div id="databases"></div></section>
-      <section id="tab-requests" class="panel tab-panel" hidden><div class="section-head"><h2>HTTP-запросы к сайту</h2><span>Счётчики текущего процесса; debug-запросы исключены</span></div><div id="request-summary" class="cards compact"></div><div id="request-routes"></div><h3>Последние запросы</h3><div id="request-recent"></div></section>
+      <section id="tab-requests" class="panel tab-panel" hidden>
+        <div class="section-head"><h2>HTTP-запросы к сайту</h2><span>Счётчики текущего процесса; debug-запросы исключены</span></div>
+        <div id="request-summary" class="cards compact"></div>
+        <h3>Средняя задержка ответа</h3>
+        <p class="metric-description">Среднее по минутам за последний час. Пустые интервалы означают, что в эту минуту запросов не было.</p>
+        <div id="request-latency-chart" class="performance-chart"></div>
+        <h3>Маршруты</h3>
+        <p class="metric-description">P50/P95 и среднее по выборке рассчитываются по последним 2 000 запросам каждого маршрута. «Среднее за всё время» учитывает все запросы с момента запуска процесса.</p>
+        <div id="request-routes"></div>
+        <h3>Последние запросы</h3>
+        <div id="request-recent"></div>
+        <p class="metric-description">Время обработки измеряется middleware от входа запроса до возврата обработанного response в middleware. Включает выполнение Python-кода обработчика, SQL, JSON-сериализацию и ожидания внутри маршрута. Не включает передачу тела ответа клиенту по сети. Debug-маршруты и debug-ресурсы исключены.</p>
+      </section>
       <section id="tab-performance" class="panel tab-panel" hidden>
         <div class="section-head"><h2>Производительность сборщиков</h2><span>Последние 100 циклов каждого модуля; данные хранятся в памяти процесса</span></div>
         <div id="event-loop-summary" class="cards compact"></div>
