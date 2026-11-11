@@ -90,6 +90,25 @@ class PlayerSearchTests(Base):
             self.assertEqual([p["login"] for p in found], ["mary"])
         asyncio.run(run())
 
+    def test_player_list_is_globally_alphabetical_before_pagination(self):
+        async def run():
+            await self.core.add_players({
+                "yana": "Яна",
+                "yozh": "Ёж",
+                "zhanna": "Жанна",
+                "eva": "Ева",
+                "alisa2": "алиса",
+                "alisa1": "Алиса",
+            }, "auction")
+
+            first_page, total = await self.core.list_players(limit=3, offset=0)
+            second_page, _ = await self.core.list_players(limit=3, offset=3)
+            ordered = [p["display_name"] for p in first_page + second_page]
+
+            self.assertEqual(total, 6)
+            self.assertEqual(ordered, ["Алиса", "алиса", "Ева", "Ёж", "Жанна", "Яна"])
+        asyncio.run(run())
+
     def test_wildcards_typed_by_user_are_literal(self):
         async def run():
             await self.core.add_players({"alice": "Alice", "a_b": "A_B"}, "auction")
