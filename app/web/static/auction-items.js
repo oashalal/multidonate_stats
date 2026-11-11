@@ -2,14 +2,14 @@ function renderAuction(data) {
   const lots = data.lots || [];
   const counts = data.counts || {};
   let html = '<section class="panel content-panel auction-item-browser">';
-  html += '<div class="panel-head"><div><h2>Статистика предмета</h2><p>Поиск по предметам, которые хотя бы раз встречались в данных аукциона</p></div><span class="count-chip">' + numberText(counts.catalog_items || items.length) + '</span></div>';
+  html += '<div class="panel-head"><div><h2>Статистика предмета</h2><p>Поиск по предметам, которые хотя бы раз встречались в данных аукциона</p></div><span class="count-chip">' + numberText(counts.catalog_items || 0) + '</span></div>';
   html += '<label class="search auction-item-search"><span>⌕</span><input id="auction-item-search" type="search" placeholder="Название предмета или ID…" autocomplete="off"></label>';
   html += '<div class="auction-item-filters">';
   html += '<label><span>Редкость</span><select id="auction-item-rarity"><option value="">Все редкости</option></select></label>';
   html += '<label><span>Тип</span><select id="auction-item-slot"><option value="">Все типы</option></select></label>';
   html += '</div>';
   html += '<div id="auction-item-results" class="auction-item-results">' + empty("Загружаем список предметов…") + '</div>';
-  html += '<div id="auction-item-profile" class="auction-item-profile">' + empty("Выбери предмет", "Здесь появятся текущие цены, распределение заточки и история наблюдений.") + '</div></section>';
+  html += '<div id="auction-item-profile" class="auction-item-profile">' + empty("Выбери предмет", "Здесь появятся текущие цены и история наблюдений; заточка отображается, когда она встречалась у предмета.") + '</div></section>';
 
   html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сейчас продаётся</h2><p>Текущие объявления игроков</p></div><span class="count-chip">' + numberText(counts.active_lots || 0) + '</span></div>';
   html += table([
