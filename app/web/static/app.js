@@ -342,13 +342,46 @@ function renderMine(data) {
   return html;
 }
 
+function questKindLabel(kind) {
+  const labels = {
+    map: "Карта", battle: "Бой", gather: "Сбор", rest: "Привал",
+    travel: "Переход", town: "Город", trap: "Ловушка",
+    treasure: "Сокровищница", event: "Событие",
+  };
+  return labels[kind] || kind || "Неизвестный этап";
+}
+
+function questRowTitle(row) {
+  if (!row || typeof row !== "object") return "";
+  return row.b?.title || row.tr?.name || row.ev?.name || row.pz?.name || "";
+}
+
 function renderQuest(data) {
-  const s = data.state;
-  if (!s) return `<section class="panel content-panel">${empty("Состояние похода пока неизвестно", "Данные появятся при получении следующего события похода.")}</section>`;
+  const s = data.state || { active: false };
+  const details = [];
+  if (s.event_type) details.push(metric("Тип этапа", escapeHtml(questKindLabel(s.event_type))));
+  if (s.title) details.push(metric("Событие", escapeHtml(s.title)));
+  if (s.territory) details.push(metric("Местность", escapeHtml(s.territory)));
+  if (s.participant_count !== null && s.participant_count !== undefined) {
+    details.push(metric("Участников", numberText(s.participant_count)));
+  }
+  if (s.delay_seconds !== null && s.delay_seconds !== undefined) {
+    details.push(metric("Задержка", `${numberText(s.delay_seconds)} с`));
+  }
+  const history = Array.isArray(data.history) ? data.history : [];
+  const historyHtml = history.length ? `<section class="panel content-panel">
+    <div class="panel-head"><div><h2>Изменения похода</h2><p>Сохраняются только новые состояния, без повторяющихся heartbeat-сообщений</p></div><span class="count-chip">${numberText(data.counts?.state_changes ?? history.length)}</span></div>
+    <div class="list-stack">${history.map(item => {
+      const label = questRowTitle(item.row);
+      const subtitle = [item.title, item.territory].filter(Boolean).join(" · ");
+      return `<div class="list-row"><div><strong>${escapeHtml(label || item.title || questKindLabel(item.event_type))}</strong><p>${escapeHtml(subtitle || questKindLabel(item.event_type))}</p></div><span class="muted">${escapeHtml(dateText(item.event_at || item.received_at))}</span></div>`;
+    }).join("")}</div>
+  </section>` : "";
   return `<section class="panel content-panel quest-card">
-    <div class="quest-status"><span class="quest-symbol">🧭</span><div><h2>${s.active ? "Поход активен" : "Поход сейчас не активен"}</h2><p>Состояние обновлено: ${escapeHtml(dateText(s.updated_at))}</p></div><span class="pill ${s.active ? "pill-good" : ""}">${s.active ? "Идёт" : "Завершён"}</span></div>
-    ${s.late_count ? `<div class="mini-metrics">${metric("Ожидают следующего этапа", numberText(s.late_count))}</div>` : ""}
-  </section>`;
+    <div class="quest-status"><span class="quest-symbol">🧭</span><div><h2>${s.active ? "Поход активен" : "Поход сейчас не активен"}</h2><p>Состояние обновлено: ${escapeHtml(dateText(s.updated_at))}</p></div><span class="pill ${s.active ? "pill-good" : ""}">${s.active ? "Идёт" : "Не активен"}</span></div>
+    ${s.active && details.length ? `<div class="mini-metrics">${details.join("")}</div>` : ""}
+    ${s.active && s.event_at ? `<p class="muted">Время этапа: ${escapeHtml(dateText(s.event_at))}</p>` : ""}
+  </section>${historyHtml}`;
 }
 
 function renderGenericModule(moduleId, data) {
