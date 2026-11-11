@@ -575,6 +575,10 @@ class AuctionModule(BaseModule):
              "lot_count": int(row["lot_count"])}
             for row in enhancement_rows
         ]
+        has_enhancement = any(
+            row["enhancement"] is not None and int(row["enhancement"]) > 0
+            for row in enhancement_rows
+        )
 
         history_rows = db.execute(
             """SELECT active_lots,total_quantity,average_price,min_price,max_price,
@@ -598,7 +602,6 @@ class AuctionModule(BaseModule):
             "SELECT enhancement_counts_json FROM auction_item_samples WHERE item_id=?",
             (normalized_id,),
         ).fetchall()
-        has_enhancement = False
         for sample_row in enhancement_samples:
             try:
                 sample_counts = json.loads(sample_row["enhancement_counts_json"])
