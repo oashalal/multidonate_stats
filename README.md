@@ -33,55 +33,30 @@ Cookie остаётся техническим средством доступа
 
 ## Установка на Ubuntu 24.04
 
+Для локального запуска клонируйте репозиторий и установите зависимости:
+
 ```bash
-sudo apt update
-sudo apt install -y python3 python3-venv python3-pip unzip
-unzip multidonate_stats_shared.zip
-cd multidonate_stats_normalized
+git clone https://github.com/oashalal/multidonate_stats.git
+cd multidonate_stats
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
 nano .env
-```
-
-Заполните `GAME_CHANNEL` и `GAME_LSID`. Cookie нужна только для доступа к игровому API; никогда не добавляйте её в файлы samples, отчёты или сообщения.
-
-Запуск:
-
-```bash
-. .venv/bin/activate
 python main.py
 ```
 
-Веб-интерфейс будет доступен на `http://127.0.0.1:8088`.
+Заполните GAME_CHANNEL и GAME_LSID в локальном .env. Cookie нужна только для доступа к игровому API; никогда не добавляйте её в samples, отчёты или Git.
 
-Эквивалентный запуск через uvicorn (ровно один процесс: каждый воркер запускал бы собственные сборщики):
+Веб-интерфейс будет доступен на http://127.0.0.1:8088.
 
-```bash
-uvicorn main:app --host 127.0.0.1 --port 8088
-```
+## Установка и автообновление на сервере
 
-Для ручной проверки:
+Для Ubuntu 24.04 подготовлены systemd-служба сборщика и отдельный таймер обновлений. Сервер проверяет ветку prod примерно раз в 5 минут; изменения main автоматически не устанавливаются. Это позволяет сначала проверить изменения и только потом выпускать их в production.
 
-```bash
-python -m unittest discover -s tests -v
-python -m compileall -q app main.py
-```
+Полная инструкция, настройка read-only GitHub Deploy Key, установка и откат: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-Тесты `test_refactor.py` покрывают поведение транспорта (редиректы, 429/503, Retry-After), поиск игроков, точность профиля аукциона, актуальный рейтинг шахты, переподключение SSE и очистку старых снимков.
-
-## Systemd
-
-```bash
-sudo cp deploy/multidonate-stats.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now multidonate-stats
-sudo systemctl status multidonate-stats
-sudo journalctl -u multidonate-stats -f
-```
-
-Сервис должен запускаться от отдельного непривилегированного пользователя. Ограничьте доступ к каталогу проекта и `.env`.
+Краткая схема: клонировать prod в /opt/multidonate-stats, создать .env, установить зависимости и выполнить sudo bash deploy/install.sh. Сборщик работает от отдельного непривилегированного пользователя; обновляющая служба обновляет код, зависимости и перезапускает сборщик.
 
 ## Веб-интерфейс
 
