@@ -57,10 +57,12 @@ class DebugSecurityPrimitiveTests(unittest.TestCase):
     def test_sessions_store_only_digest_and_expire(self):
         sessions = DebugSessionStore(ttl_seconds=60)
         token = sessions.create(now=100)
+        digest = sessions._digest(token)
         self.assertTrue(sessions.is_valid(token, now=159))
-        self.assertFalse(sessions.is_valid(token, now=160))
+        self.assertIn(digest, sessions._sessions)
         self.assertNotIn(token, sessions._sessions)
-        self.assertEqual(len(next(iter(sessions._sessions), "")), 64) if sessions._sessions else None
+        self.assertFalse(sessions.is_valid(token, now=160))
+        self.assertNotIn(digest, sessions._sessions)
 
     def test_rate_limiter_expires_old_failures_and_can_be_cleared(self):
         limiter = LoginRateLimiter(max_attempts=2, window_seconds=60)
