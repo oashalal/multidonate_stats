@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.core.config import settings
@@ -493,8 +494,33 @@ class MineModule(BaseModule):
         await self.ctx.core_db.add_players(discovered, self.module_id)
 
     async def _save_leaderboard(self, floor_key: str, kind: str, entries: list[Any], now: str) -> set[str]:
-        """Store one board. ``observed_at`` is refreshed for every still-present row, so
-        the rows sharing the newest timestamp are exactly the board as last seen."""
+        """Store one board with a strictly increasing observation time.
+
+        All rows from one board share a timestamp so normalized_view() can
+        select the latest complete board. utc_now() has millisecond precision;
+        two fast collection cycles can otherwise collide and make rows dropped
+        from the new board look current. Advance by 1 ms when the wall clock
+        value is not newer than the previous observation for this board.
+        """
+        latest = self.db.db.execute(
+            """SELECT MAX(observed_at) AS observed_at
+               FROM mine_leaderboard_observations
+               WHERE context=? AND floor_key=? AND board_kind=?""",
+            (settings.mine_context, floor_key, kind),
+        ).fetchone()["observed_at"]
+        observed_at = now
+        if latest:
+            latest_dt = datetime.fromisoformat(latest)
+            now_dt = datetime.fromisoformat(now)
+            if latest_dt.tzinfo is None:
+                latest_dt = latest_dt.replace(tzinfo=timezone.utc)
+            if now_dt.tzinfo is None:
+                now_dt = now_dt.replace(tzinfo=timezone.utc)
+            latest_dt = latest_dt.astimezone(timezone.utc)
+            now_dt = now_dt.astimezone(timezone.utc)
+            if now_dt <= latest_dt:
+                observed_at = (latest_dt + timedelta(milliseconds=1)).isoformat(timespec="milliseconds")
+
         seen: set[str] = set()
         for rank, entry in enumerate(entries, start=1):
             if isinstance(entry, (list, tuple)) and len(entry) >= 2:
@@ -515,7 +541,7 @@ class MineModule(BaseModule):
                    DO UPDATE SET observed_at=excluded.observed_at""",
                 (settings.mine_context, floor_key, kind, rank, login,
                  float(work) if is_number(work) else None,
-                 now, digest, json_dumps(entry)),
+                 observed_at, digest, json_dumps(entry)),
             )
             seen.add(login)
         return seen

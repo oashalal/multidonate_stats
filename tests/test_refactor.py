@@ -10,6 +10,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
@@ -186,9 +187,13 @@ class MineLeaderboardTests(Base):
             def board(*rows):
                 return {"seed": "s", "n": 5, "top": [list(r) for r in rows]}
 
-            await mine._save_floor(board(("alice", 100), ("bob", 90), ("carol", 80)), {})
-            # Next cycle: bob moved up, carol fell out of the list entirely.
-            await mine._save_floor(board(("bob", 150), ("alice", 100)), {})
+            # Force both snapshots into the same clock millisecond. The
+            # current board must still exclude Carol and the older Alice/Bob rows.
+            fixed_now = "2026-11-11T17:00:00.000+00:00"
+            with patch("app.modules.mine.module.utc_now", return_value=fixed_now):
+                await mine._save_floor(board(("alice", 100), ("bob", 90), ("carol", 80)), {})
+                # Next cycle: bob moved up, carol fell out of the list entirely.
+                await mine._save_floor(board(("bob", 150), ("alice", 100)), {})
             view = await mine.normalized_view(10)
             self.assertEqual([(r["place"], r["login"]) for r in view["leaderboard"]], [(1, "bob"), (2, "alice")])
             await mine.close()
