@@ -220,7 +220,7 @@ class NormalizedModuleTests(unittest.TestCase):
         self.assertEqual(cursor, 0)
         self.assertEqual(MineModule._card_batch([], 99), ([], 0))
 
-    def test_quest_sse_keeps_only_shared_state_without_player_names(self):
+    def test_quest_sse_normalizes_shared_state_and_filters_viewer_fields(self):
         from app.modules.quest.module import QuestModule
 
         async def run():
@@ -229,20 +229,35 @@ class NormalizedModuleTests(unittest.TestCase):
             quest = QuestModule(ctx)
             await quest.initialize()
             self.assertIsNone(await self.core.get_player("late_only"))
-            shared = quest._shared_payload({
-                "on": True, "dl": 4, "late": ["alice", "collector_only"],
-                "now": 1794350378394, "login": "collector_only", "secret": "x",
-            })
-            self.assertEqual(shared["late_count"], 2)
-            self.assertNotIn("late", shared)
-            self.assertNotIn("login", shared)
-            self.assertNotIn("secret", shared)
-            await quest.save_event("q", "event-1", shared, "2026-11-11T00:00:00+00:00")
+
+            await quest._handle_event({"data": json.dumps({
+                "on": True, "k": "battle", "t": "Бой", "ter": "Лес",
+                "n": 9, "at": 1794350378394, "dl": 4,
+                "late": ["alice", "collector_only"], "party": "in",
+                "b": {"title": "Скелет-воин", "round": 2, "me": 0,
+                      "form": [["collector_only", "mage", "R"]],
+                      "hp": 42, "foes": [[0, "skeleton", True, 72, "f1"]]},
+                "login": "collector_only", "secret": "x",
+            })})
             view = await quest.normalized_view()
             self.assertTrue(view["state"]["active"])
-            self.assertEqual(view["state"]["late_count"], 2)
+            self.assertEqual(view["state"]["event_type"], "battle")
+            self.assertEqual(view["state"]["participant_count"], 9)
+            self.assertEqual(view["state"]["event_at_ms"], 1794350378394)
+            self.assertEqual(view["state"]["row"]["b"]["title"], "Скелет-воин")
+            self.assertNotIn("me", view["state"]["row"]["b"])
+            self.assertNotIn("hp", view["state"]["row"]["b"])
+            self.assertNotIn("late", view["state"]["row"])
+            self.assertNotIn("login", view["state"]["row"])
+            self.assertNotIn("secret", view["state"]["row"])
             self.assertIsNone(await self.core.get_player("collector_only"))
             self.assertFalse((await quest.player_profile("collector_only"))["available"])
+
+            await quest._handle_event({"data": json.dumps({"on": False, "now": 1794350380000})})
+            await quest._handle_event({"data": json.dumps({"on": False, "now": 1794350385000})})
+            idle_view = await quest.normalized_view()
+            self.assertFalse(idle_view["state"]["active"])
+            self.assertEqual(idle_view["counts"]["state_changes"], 1)
             await quest.close()
         asyncio.run(run())
 
