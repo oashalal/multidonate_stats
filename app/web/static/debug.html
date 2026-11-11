@@ -21,10 +21,23 @@
       <header class="top"><div><div class="eyebrow">MULTIDONATE / INTERNAL</div><h1>Диагностика сервера</h1><p id="updated">Загрузка…</p></div><div class="top-actions"><button id="refresh" class="secondary">Обновить</button><button id="logout" class="secondary">Выйти</button><a class="back-link" href="/">На сайт</a></div></header>
       <div id="load-error" class="error" role="alert"></div>
       <section class="cards" id="server-cards"></section>
-      <nav class="tabs" aria-label="Разделы диагностики"><button class="tab active" data-tab="modules">Модули</button><button class="tab" data-tab="databases">Базы данных</button><button class="tab" data-tab="requests">Запросы</button><button class="tab" data-tab="logs">Логи</button></nav>
+      <nav class="tabs" aria-label="Разделы диагностики"><button class="tab active" data-tab="modules">Модули</button><button class="tab" data-tab="databases">Базы данных</button><button class="tab" data-tab="requests">Запросы</button><button class="tab" data-tab="performance">Производительность</button><button class="tab" data-tab="logs">Логи</button></nav>
       <section id="tab-modules" class="panel tab-panel"><div class="section-head"><h2>Работа модулей</h2><span>Состояние коллектора</span></div><div id="modules" class="module-grid"></div></section>
       <section id="tab-databases" class="panel tab-panel" hidden><div class="section-head"><h2>Базы данных</h2><span>Размер файлов SQLite, включая WAL/SHM</span></div><div id="databases"></div></section>
       <section id="tab-requests" class="panel tab-panel" hidden><div class="section-head"><h2>HTTP-запросы к сайту</h2><span>Счётчики текущего процесса; debug-запросы исключены</span></div><div id="request-summary" class="cards compact"></div><div id="request-routes"></div><h3>Последние запросы</h3><div id="request-recent"></div></section>
+      <section id="tab-performance" class="panel tab-panel" hidden>
+        <div class="section-head"><h2>Производительность сборщиков</h2><span>Последние 100 циклов каждого модуля; данные хранятся в памяти процесса</span></div>
+        <div id="event-loop-summary" class="cards compact"></div>
+        <h3>Задержка event loop</h3>
+        <p class="metric-description">Измеряется 10 раз в секунду. Пик показывает, насколько поздно event loop смог выполнить запланированную проверку.</p>
+        <div id="event-loop-chart" class="performance-chart"></div>
+        <h3>Последние циклы и фазы по модулям</h3>
+        <p class="metric-description">HTTP включает ожидание общего лимитера/семафора и ответ игрового API. JSON — декодирование ответа. SQLite — выполнение запросов, чтение строк и commit. Python — оставшееся время нормализации и обработки.</p>
+        <div id="collector-performance"></div>
+        <h3>Последние измеренные циклы</h3>
+        <div id="collector-recent"></div>
+        <p class="metric-description">У похода измеряется обработка каждого SSE-события: постоянное открытое соединение не учитывается как цикл опроса. Все значения относятся к текущему процессу и сбрасываются после перезапуска.</p>
+      </section>
       <section id="tab-logs" class="panel tab-panel" hidden><div class="section-head"><h2>Журналы</h2><span>Последние строки файлов приложения</span></div><div class="log-tools"><label>Строк на файл<select id="log-limit"><option>60</option><option selected>120</option><option>200</option><option>300</option></select></label><button id="logs-refresh" class="secondary">Обновить логи</button></div><div id="logs"></div></section>
       <footer>Обновление автоматически каждые 10 секунд. Пароль и cookie сессии не выводятся в интерфейс.</footer>
     </section>

@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import sqlite3
+import time
+
+from .performance import CollectorPerformanceMetrics
 
 from .utils import json_dumps, like_escape, payload_hash, utc_now, valid_login
 
@@ -30,17 +33,78 @@ def _player_sort_key(value: Any) -> str:
     return "".join(result)
 
 
+class TimedCursor(sqlite3.Cursor):
+    """Cursor that attributes execute/fetch time to the active collector cycle."""
+
+    def _measure(self, operation, *args, **kwargs):
+        started = time.perf_counter()
+        try:
+            return operation(*args, **kwargs)
+        finally:
+            metrics = getattr(self.connection, "performance_metrics", None)
+            if metrics is not None:
+                metrics.record("db_ms", (time.perf_counter() - started) * 1000)
+
+    def execute(self, sql, parameters=()):
+        return self._measure(super().execute, sql, parameters)
+
+    def executemany(self, sql, seq_of_parameters):
+        return self._measure(super().executemany, sql, seq_of_parameters)
+
+    def executescript(self, sql_script):
+        return self._measure(super().executescript, sql_script)
+
+    def fetchone(self):
+        return self._measure(super().fetchone)
+
+    def fetchmany(self, size=None):
+        return self._measure(super().fetchmany) if size is None else self._measure(super().fetchmany, size)
+
+    def fetchall(self):
+        return self._measure(super().fetchall)
+
+
+class TimedConnection(sqlite3.Connection):
+    """SQLite connection with timings for blocking database work."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.performance_metrics: CollectorPerformanceMetrics | None = None
+
+    def cursor(self, factory=TimedCursor):
+        return super().cursor(factory)
+
+    def execute(self, sql, parameters=()):
+        return self.cursor().execute(sql, parameters)
+
+    def executemany(self, sql, seq_of_parameters):
+        return self.cursor().executemany(sql, seq_of_parameters)
+
+    def executescript(self, sql_script):
+        return self.cursor().executescript(sql_script)
+
+    def commit(self):
+        started = time.perf_counter()
+        try:
+            return super().commit()
+        finally:
+            if self.performance_metrics is not None:
+                self.performance_metrics.record("db_ms", (time.perf_counter() - started) * 1000)
+
+
 class ModuleDatabase:
     """One SQLite file per module, with a common raw-observation schema."""
 
-    def __init__(self, module_id: str, directory: Path):
+    def __init__(self, module_id: str, directory: Path, performance_metrics: CollectorPerformanceMetrics | None = None):
         self.module_id = module_id
         self.path = directory / f"{module_id}.sqlite3"
+        self.performance_metrics = performance_metrics
         self._db: sqlite3.Connection | None = None
 
     async def open(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=30, factory=TimedConnection)
+        self._db.performance_metrics = self.performance_metrics
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
@@ -157,13 +221,15 @@ class ModuleDatabase:
 
 
 class CoreDatabase:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, performance_metrics: CollectorPerformanceMetrics | None = None):
         self.path = path
+        self.performance_metrics = performance_metrics
         self._db: sqlite3.Connection | None = None
 
     async def open(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
+        self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=30, factory=TimedConnection)
+        self._db.performance_metrics = self.performance_metrics
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")

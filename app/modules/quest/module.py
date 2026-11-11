@@ -271,23 +271,49 @@ class QuestModule(BaseModule):
         db.commit()
 
     async def _handle_event(self, event: dict[str, str]) -> None:
+        metrics = self.ctx.performance_metrics
+        cycle_started = time.perf_counter()
+        token = metrics.begin_cycle(self.module_id, kind="sse_event") if metrics else None
+        status = "error"
         try:
-            original = json.loads(event.get("data", ""))
-        except json.JSONDecodeError:
-            self.log.warning("Получено некорректное обновление похода")
-            return
-        if not isinstance(original, dict) or not isinstance(original.get("on"), bool):
-            return
+            parse_started = time.perf_counter()
+            try:
+                original = json.loads(event.get("data", ""))
+            except json.JSONDecodeError:
+                self.log.warning("Получено некорректное обновление похода")
+                status = "invalid"
+                return
+            finally:
+                if metrics is not None:
+                    metrics.record("parse_ms", (time.perf_counter() - parse_started) * 1000)
 
-        received_at = utc_now()
-        if original["on"] is False:
-            self._deactivate(received_at)
-        else:
-            state = self._normalize_active_payload(original)
-            self._store_active(state, received_at)
+            if not isinstance(original, dict) or not isinstance(original.get("on"), bool):
+                status = "ignored"
+                return
 
-        self.last_success_at = received_at
-        self.last_error = None
+            received_at = utc_now()
+            if original["on"] is False:
+                self._deactivate(received_at)
+            else:
+                parse_started = time.perf_counter()
+                state = self._normalize_active_payload(original)
+                if metrics is not None:
+                    metrics.record("parse_ms", (time.perf_counter() - parse_started) * 1000)
+                self._store_active(state, received_at)
+
+            self.last_success_at = received_at
+            self.last_error = None
+            status = "ok"
+        finally:
+            if metrics is not None:
+                metrics.finish_cycle(
+                    self.module_id,
+                    (time.perf_counter() - cycle_started) * 1000,
+                    status=status,
+                    kind="sse_event",
+                )
+                if token is not None:
+                    metrics.end_context(token)
 
     async def _sleep(self, seconds: float) -> None:
         """Interruptible pause: returns early when the module is stopping."""

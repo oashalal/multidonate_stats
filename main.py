@@ -17,6 +17,7 @@ from app.core.database import CoreDatabase
 from app.core.http_client import GameApiClient
 from app.core.logging_config import configure_logging
 from app.core.module import ModuleContext
+from app.core.performance import CollectorPerformanceMetrics
 from app.core.registry import ModuleRegistry
 import app.modules as modules_package
 from app.web.api import router as api_router
@@ -64,18 +65,26 @@ async def lifespan(app: FastAPI):
     settings.modules_dir.mkdir(parents=True, exist_ok=True)
     remove_legacy_account_database()
 
-    core_db = CoreDatabase(settings.core_db_path)
+    performance_metrics = CollectorPerformanceMetrics()
+    core_db = CoreDatabase(settings.core_db_path, performance_metrics=performance_metrics)
     await core_db.open()
-    api = GameApiClient(settings)
-    ctx = ModuleContext(api=api, core_db=core_db, data_dir=settings.modules_dir)
+    api = GameApiClient(settings, performance_metrics=performance_metrics)
+    ctx = ModuleContext(
+        api=api,
+        core_db=core_db,
+        data_dir=settings.modules_dir,
+        performance_metrics=performance_metrics,
+    )
     registry = build_modules(ctx)
     app.state.core_db = core_db
     app.state.api_client = api
     app.state.module_registry = registry
+    app.state.performance_metrics = performance_metrics
     app.state.started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     tasks: list[asyncio.Task] = []
     try:
+        tasks.append(asyncio.create_task(performance_metrics.monitor_event_loop(), name="diagnostics:event-loop"))
         for module in registry.all():
             await module.initialize()
             module.enabled = module.module_id in settings.enabled_modules

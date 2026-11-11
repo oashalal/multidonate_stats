@@ -292,6 +292,11 @@ async def debug_overview(request: Request):
         "databases": {"core": _database_info(core_db.path, core_db.db),
                       "modules": [item for item in modules if item.get("database") is not None]},
         "requests": metrics.snapshot() if metrics else {"total_requests": 0, "by_status": {}, "routes": [], "recent": []},
+        "performance": (
+            request.app.state.performance_metrics.snapshot()
+            if getattr(request.app.state, "performance_metrics", None)
+            else {"modules": {}, "event_loop": {}, "recent_cycles": []}
+        ),
     })
     return _no_store(response)
 

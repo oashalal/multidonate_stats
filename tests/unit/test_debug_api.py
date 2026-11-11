@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.web import debug
 from app.web.diagnostics import RequestMetrics
+from app.core.performance import CollectorPerformanceMetrics
 
 
 class FakeModule:
@@ -69,6 +70,7 @@ class DebugApiTests(unittest.TestCase):
         self.app.state.core_db = SimpleNamespace(path=self.core_path, db=self.core_connection)
         self.app.state.started_at = "2026-11-11T10:00:00+00:00"
         self.app.state.request_metrics = RequestMetrics()
+        self.app.state.performance_metrics = CollectorPerformanceMetrics()
         self.settings = SimpleNamespace(
             debug_password="correct horse battery",
             debug_session_ttl_seconds=3600,
@@ -120,6 +122,8 @@ class DebugApiTests(unittest.TestCase):
         self.assertEqual(data["server"]["started_at"], self.app.state.started_at)
         self.assertEqual(data["modules"][0]["id"], "fake")
         self.assertEqual(data["modules"][0]["last_run"]["status"], "ok")
+        self.assertIn("event_loop", data["performance"])
+        self.assertEqual(data["performance"]["modules"], {})
         self.assertIn("fake.sqlite3", [row["database"]["name"] for row in data["databases"]["modules"]])
         self.assertIn("core_sample", data["databases"]["core"]["tables"])
 
