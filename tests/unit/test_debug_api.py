@@ -54,6 +54,12 @@ class DebugApiTests(unittest.TestCase):
         self.core_path = self.root / "core.sqlite3"
         self.core_connection = sqlite3.connect(self.core_path)
         self.core_connection.execute("CREATE TABLE core_sample(id INTEGER PRIMARY KEY)")
+        self.core_connection.execute(
+            "CREATE TABLE collection_runs(id INTEGER PRIMARY KEY, module TEXT, started_at TEXT, finished_at TEXT, status TEXT, message TEXT)"
+        )
+        self.core_connection.execute(
+            "INSERT INTO collection_runs(module, started_at, finished_at, status) VALUES('fake', '2026-11-11T09:59:00+00:00', '2026-11-11T10:00:00+00:00', 'ok')"
+        )
         self.core_connection.commit()
         self.module = FakeModule(self.root / "fake.sqlite3")
         self.app = FastAPI()
@@ -112,6 +118,7 @@ class DebugApiTests(unittest.TestCase):
         self.assertEqual(data["server"]["version"], self.app.version)
         self.assertEqual(data["server"]["started_at"], self.app.state.started_at)
         self.assertEqual(data["modules"][0]["id"], "fake")
+        self.assertEqual(data["modules"][0]["last_run"]["status"], "ok")
         self.assertIn("fake.sqlite3", [row["database"]["name"] for row in data["databases"]["modules"]])
         self.assertIn("core_sample", data["databases"]["core"]["tables"])
 
