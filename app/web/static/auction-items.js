@@ -32,7 +32,7 @@ function auctionLineChart(points, key, title, suffix) {
   })).filter(point => Number.isFinite(point.time) && Number.isFinite(point.value));
   if (!series.length) return empty("Нет данных для графика «" + title.toLowerCase() + "».");
 
-  const width = 760, height = 164, left = 48, right = 12, top = 10, bottom = 27;
+  const width = 680, height = 270, left = 98, right = 16, top = 18, bottom = 48;
   let min = Math.min.apply(null, series.map(point => point.value));
   let max = Math.max.apply(null, series.map(point => point.value));
   if (min === max) {
@@ -57,7 +57,7 @@ function auctionLineChart(points, key, title, suffix) {
     const value = max - (max - min) * index / 3;
     const yy = top + plotHeight * index / 3;
     grid += '<g><line x1="' + left + '" y1="' + yy + '" x2="' + (width-right) + '" y2="' + yy + '" class="auction-chart-gridline"/>';
-    grid += '<text x="' + (left-9) + '" y="' + (yy+4) + '" text-anchor="end" class="auction-chart-axis">' + escapeHtml(numberText(value)) + '</text></g>';
+    grid += '<text x="' + (left-9) + '" y="' + (yy+7) + '" text-anchor="end" class="auction-chart-axis">' + escapeHtml(numberText(value)) + '</text></g>';
   }
 
   const markerEvery = Math.max(1, Math.ceil(series.length / 32));
@@ -73,7 +73,7 @@ function auctionLineChart(points, key, title, suffix) {
     '<div class="auction-chart-head"><h4>' + escapeHtml(title) + '</h4><span>' + series.length + ' точек</span></div>' +
     '<svg class="auction-line-chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + escapeHtml(title) + '">' +
     grid + '<path d="' + path + '" class="auction-chart-line"/>' + markers +
-    '<text x="' + left + '" y="' + (height-8) + '" class="auction-chart-axis">' + escapeHtml(shortDate(series[0].at)) + '</text>' +
+    '<text x="' + left + '" y="' + (height-14) + '" class="auction-chart-axis">' + escapeHtml(shortDate(series[0].at)) + '</text>' +
     '<text x="' + (width-right) + '" y="' + (height-8) + '" text-anchor="end" class="auction-chart-axis">' + escapeHtml(shortDate(series[series.length-1].at)) + '</text>' +
     '</svg></section>';
 }
