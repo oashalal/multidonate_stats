@@ -105,16 +105,20 @@ class BaseModule(ABC):
                 except Exception as exc:  # noqa: BLE001 - обслуживание не должно останавливать сбор
                     self.log.warning("Очистка старых снимков не удалась: %s", type(exc).__name__)
             started = utc_now()
+            started_monotonic = time.monotonic()
             run_id = await self.ctx.core_db.add_run(self.module_id, started, "running")
             try:
                 await self.collect_once()
+                self.last_run_duration_ms = round((time.monotonic() - started_monotonic) * 1000, 2)
                 self.last_success_at = utc_now()
                 self.last_error = None
                 await self.ctx.core_db.finish_run(run_id, "ok")
             except asyncio.CancelledError:
+                self.last_run_duration_ms = round((time.monotonic() - started_monotonic) * 1000, 2)
                 await self.ctx.core_db.finish_run(run_id, "stopped", "shutdown")
                 raise
             except Exception as exc:  # noqa: BLE001 - module boundary
+                self.last_run_duration_ms = round((time.monotonic() - started_monotonic) * 1000, 2)
                 # Keep only the exception type. Exception text/tracebacks can
                 # include URLs, request parameters, or session-specific data.
                 self.last_error = type(exc).__name__
@@ -149,6 +153,8 @@ class BaseModule(ABC):
             "description": self.description,
             "enabled": self.enabled,
             "last_success_at": self.last_success_at,
+            "last_run_duration_ms": self.last_run_duration_ms,
+            "last_error": self.last_error,
             "has_issue": bool(self.last_error),
         }
 
