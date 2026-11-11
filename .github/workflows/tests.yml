@@ -50,6 +50,8 @@ jobs:
           node --check app/web/static/debug.js
 
       - name: Run tests with coverage
+        env:
+          PYTHONPATH: .
         run: |
           pytest -q --cov=app --cov=main --cov-report=term-missing --cov-report=xml:coverage.xml
 
