@@ -231,7 +231,7 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .auction-chart-head span { color: var(--muted); font-size: 10px; }
 .auction-line-chart { display: block; width: 100%; height: auto; margin-top: 4px; overflow: visible; color: var(--accent-strong); }
 .auction-chart-gridline { stroke: var(--border); stroke-width: 1; }
-.auction-chart-axis { fill: var(--muted); font-size: 24px; font-weight: 600; }
+.auction-chart-axis { fill: var(--muted); font-size: 16px; font-weight: 500; }
 .auction-chart-line { fill: none; stroke: var(--accent-strong); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .auction-chart-dot { fill: var(--accent); stroke: #172233; stroke-width: 2; }
 .auction-history-note { margin: 1px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
