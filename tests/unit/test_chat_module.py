@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -245,6 +246,43 @@ class ChatModuleTests(unittest.TestCase):
         self.assertEqual(profile["pings"][0]["message_text"], "@alpha ping 11")
         self.assertEqual(profile["pings"][-1]["message_text"], "@alpha ping 02")
 
+    def test_timelines_use_requested_local_timezone_for_day_and_hour_boundaries(self):
+        class FrozenDateTime(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                instant = cls(2026, 11, 11, 23, 15, tzinfo=timezone.utc)
+                return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+        rows = [
+            ("city", "before-local-midnight", "alpha", "Alpha", "late", "general",
+             "2026-11-11T21:30:00.000+00:00", "2026-11-11T23:15:00.000+00:00"),
+            ("city", "after-local-midnight", "beta", "Beta", "early", "general",
+             "2026-11-11T22:30:00.000+00:00", "2026-11-11T23:15:00.000+00:00"),
+        ]
+        self.module.db.db.executemany(
+            """
+            INSERT INTO chat_messages(
+                room, message_id, sender_login, display_name, message_text,
+                message_kind, sent_at, received_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        self.module.db.db.commit()
+
+        with patch("app.modules.chat.module.datetime", FrozenDateTime):
+            dashboard = asyncio.run(
+                self.module.normalized_view(20, timezone_name="Europe/Vilnius")
+            )
+
+        days = {row["date"]: row["messages"] for row in dashboard["timeline"]}
+        self.assertEqual(days["2026-11-11"], 1)
+        self.assertEqual(days["2026-11-12"], 1)
+
+        hours = {row["hour"]: row["messages"] for row in dashboard["hourly_timeline"]}
+        self.assertEqual(hours["2026-11-11T23:00+02:00"], 1)
+        self.assertEqual(hours["2026-11-12T00:00+02:00"], 1)
+
     def test_profile_and_dashboard_aggregate_messages_and_pings(self):
         self.feed("city", [
             {"id": 21, "l": "alpha", "n": "Alpha", "t": "hello @beta @unknown", "at": 1794268800000},
@@ -266,6 +304,28 @@ class ChatModuleTests(unittest.TestCase):
         self.assertFalse(unknown_ping["known_player"])
         self.assertEqual(len(dashboard["timeline"]), 30)
         self.assertGreater(dashboard["storage"]["limit_bytes"], 0)
+
+    def test_chat_normalized_api_accepts_and_validates_timezone(self):
+        class Registry:
+            def all(inner_self):
+                return [self.module]
+
+            def get(inner_self, module_id):
+                return self.module if module_id == "chat" else None
+
+        app = FastAPI()
+        app.include_router(public_router)
+        app.state.module_registry = Registry()
+        client = TestClient(app)
+        try:
+            valid = client.get("/api/modules/chat/normalized?tz=Europe%2FVilnius")
+            invalid = client.get("/api/modules/chat/normalized?tz=Not%2FAZone")
+        finally:
+            client.close()
+
+        self.assertEqual(valid.status_code, 200)
+        self.assertEqual(len(valid.json()["timeline"]), 30)
+        self.assertEqual(invalid.status_code, 400)
 
     def test_public_player_api_exposes_chat_section_for_known_sender(self):
         self.feed("city", [
