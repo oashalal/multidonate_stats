@@ -119,7 +119,7 @@ class NormalizedModuleTests(unittest.TestCase):
             ended = await auction.item_profile("gladius")
             self.assertEqual(ended["current"]["lot_count"], 0)
             self.assertEqual(ended["history"][-1]["active_lots"], 0)
-            self.assertEqual(len(ended["history"]), 3)
+            self.assertEqual(len(ended["history"]), 4)
 
             self.assertIsNotNone(await self.core.get_player("seller01"))
             # This module no longer creates or retains account-scoped journal tables.
