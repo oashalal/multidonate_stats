@@ -93,6 +93,7 @@
       ["P95", fmt(latency.p95_duration_ms)],
       ["Максимум за выборку", fmt(latency.window_max_duration_ms)],
       ["Среднее с запуска", fmt(latency.average_since_start_ms ?? requests.average_since_start_ms)],
+      ["Максимум с запуска", fmt(latency.max_since_start_duration_ms)],
       ["Запросов в выборке", `${number(latency.sample_count || 0)} / ${number(latency.sample_limit || 0)}`],
       ["Время работы", `${number(requests.uptime_seconds || 0)} сек.`],
     ];
@@ -101,11 +102,11 @@
     ).join("");
     renderRequestLatencyChart(requests.latency_timeline);
     $("#request-routes").innerHTML = table(
-      ["Маршрут","Запросы","Ошибки","Среднее за всё время","Среднее за выборку","P50","P95","Максимум за выборку"],
+      ["Маршрут","Запросы","Ошибки","В выборке","Среднее за всё время","Среднее за выборку","P50","P95","Максимум за всё время","Максимум за выборку"],
       (requests.routes || []).map(row => [
-        row.route, number(row.requests), number(row.errors),
+        row.route, number(row.requests), number(row.errors), number(row.window_sample_count),
         fmt(row.average_duration_ms), fmt(row.window_average_duration_ms),
-        fmt(row.p50_duration_ms), fmt(row.p95_duration_ms), fmt(row.window_max_duration_ms),
+        fmt(row.p50_duration_ms), fmt(row.p95_duration_ms), fmt(row.max_duration_ms), fmt(row.window_max_duration_ms),
       ])
     );
     $("#request-recent").innerHTML = table(

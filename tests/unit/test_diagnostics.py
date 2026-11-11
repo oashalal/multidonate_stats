@@ -35,14 +35,17 @@ class RequestMetricsTests(unittest.TestCase):
         self.assertEqual(players["p50_duration_ms"], 10)
         self.assertEqual(players["p95_duration_ms"], 30)
         self.assertEqual(players["window_max_duration_ms"], 30)
+        self.assertEqual(players["max_duration_ms"], 30)
         self.assertEqual(players["window_sample_count"], 2)
         self.assertEqual(snapshot["latency"]["sample_count"], 3)
         self.assertEqual(snapshot["latency"]["p95_duration_ms"], 30)
         self.assertEqual(snapshot["latency"]["window_average_duration_ms"], round(44 / 3, 2))
         self.assertEqual(len(snapshot["latency_timeline"]), 60)
-        current = snapshot["latency_timeline"][-1]
-        self.assertEqual(current["requests"], 3)
-        self.assertEqual(current["average_duration_ms"], round(44 / 3, 2))
+        active_buckets = [point for point in snapshot["latency_timeline"] if point["requests"]]
+        self.assertEqual(sum(point["requests"] for point in active_buckets), 3)
+        weighted_average = sum(point["average_duration_ms"] * point["requests"] for point in active_buckets) / 3
+        self.assertEqual(round(weighted_average, 2), round(44 / 3, 2))
+        self.assertEqual(snapshot["latency"]["max_since_start_duration_ms"], 30)
         self.assertNotIn("token=", str(snapshot))
 
     def test_recent_requests_are_bounded(self):
@@ -65,6 +68,7 @@ class RequestMetricsTests(unittest.TestCase):
         self.assertEqual(snapshot["latency"]["p50_duration_ms"], 3)
         self.assertEqual(snapshot["latency"]["p95_duration_ms"], 4)
         self.assertEqual(snapshot["latency"]["window_max_duration_ms"], 4)
+        self.assertEqual(snapshot["latency"]["max_since_start_duration_ms"], 4)
         self.assertEqual(snapshot["routes"][0]["requests"], 4)
         self.assertEqual(snapshot["routes"][0]["window_sample_count"], 3)
         self.assertEqual(len(snapshot["latency_timeline"]), 5)

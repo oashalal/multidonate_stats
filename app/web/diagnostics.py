@@ -24,6 +24,7 @@ class RequestMetrics:
         self._lock = threading.Lock()
         self._total = 0
         self._total_duration_ms = 0.0
+        self._max_duration_ms = 0.0
         self._by_status: dict[str, int] = defaultdict(int)
         self._by_route: dict[str, dict[str, Any]] = {}
         self._duration_samples: deque[float] = deque(maxlen=self.sample_limit)
@@ -53,6 +54,7 @@ class RequestMetrics:
         with self._lock:
             self._total += 1
             self._total_duration_ms += duration
+            self._max_duration_ms = max(self._max_duration_ms, duration)
             self._by_status[status_group] += 1
             stats = self._by_route.setdefault(key, {
                 "requests": 0,
@@ -98,6 +100,7 @@ class RequestMetrics:
                 "p95_duration_ms": self._percentile(duration_samples, 0.95),
                 "window_max_duration_ms": round(max(duration_samples), 2) if duration_samples else None,
                 "average_since_start_ms": round(self._total_duration_ms / self._total, 2) if self._total else None,
+                "max_since_start_duration_ms": round(self._max_duration_ms, 2) if self._total else None,
             }
 
             routes = []
