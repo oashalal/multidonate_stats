@@ -12,6 +12,7 @@ from .config import settings
 from .database import CoreDatabase, ModuleDatabase
 from .http_client import GameApiClient, GameApiError
 from .utils import extract_logins, utc_now
+from .performance import CollectorPerformanceMetrics
 
 
 PRUNE_EVERY_SECONDS = 24 * 3600
@@ -22,6 +23,7 @@ class ModuleContext:
     api: GameApiClient
     core_db: CoreDatabase
     data_dir: Path
+    performance_metrics: CollectorPerformanceMetrics | None = None
 
 
 class BaseModule(ABC):
@@ -35,7 +37,7 @@ class BaseModule(ABC):
     def __init__(self, ctx: ModuleContext):
         self.ctx = ctx
         self.log = logging.getLogger(f"module.{self.module_id}")
-        self.db = ModuleDatabase(self.module_id, ctx.data_dir)
+        self.db = ModuleDatabase(self.module_id, ctx.data_dir, performance_metrics=ctx.performance_metrics)
         self.enabled = False
         self.last_success_at: str | None = None
         self.last_error: str | None = None
@@ -97,6 +99,7 @@ class BaseModule(ABC):
 
     async def run_forever(self) -> None:
         last_prune = 0.0
+        metrics = self.ctx.performance_metrics
         while not self._stopping.is_set():
             if time.monotonic() - last_prune > PRUNE_EVERY_SECONDS:
                 last_prune = time.monotonic()
@@ -105,28 +108,38 @@ class BaseModule(ABC):
                 except Exception as exc:  # noqa: BLE001 - обслуживание не должно останавливать сбор
                     self.log.warning("Очистка старых снимков не удалась: %s", type(exc).__name__)
             started = utc_now()
-            started_monotonic = time.monotonic()
             run_id = await self.ctx.core_db.add_run(self.module_id, started, "running")
+            cycle_started = time.perf_counter()
+            token = metrics.begin_cycle(self.module_id, kind="poll") if metrics else None
+            status = "ok"
+            message = None
+            cancelled = False
             try:
                 await self.collect_once()
-                self.last_run_duration_ms = round((time.monotonic() - started_monotonic) * 1000, 2)
                 self.last_success_at = utc_now()
                 self.last_error = None
-                await self.ctx.core_db.finish_run(run_id, "ok")
             except asyncio.CancelledError:
-                self.last_run_duration_ms = round((time.monotonic() - started_monotonic) * 1000, 2)
-                await self.ctx.core_db.finish_run(run_id, "stopped", "shutdown")
-                raise
+                status = "stopped"
+                message = "shutdown"
+                cancelled = True
             except Exception as exc:  # noqa: BLE001 - module boundary
-                self.last_run_duration_ms = round((time.monotonic() - started_monotonic) * 1000, 2)
-                # Keep only the exception type. Exception text/tracebacks can
-                # include URLs, request parameters, or session-specific data.
+                status = "error"
+                message = type(exc).__name__
                 self.last_error = type(exc).__name__
                 # GameApiError text is built by the client from the endpoint path
                 # and status code only (no query, body or cookie), so it is safe to log.
                 detail = str(exc) if isinstance(exc, GameApiError) else type(exc).__name__
                 self.log.error("Ошибка цикла сбора: %s", detail)
-                await self.ctx.core_db.finish_run(run_id, "error", type(exc).__name__)
+            finally:
+                duration_ms = (time.perf_counter() - cycle_started) * 1000
+                self.last_run_duration_ms = round(duration_ms, 2)
+                if metrics is not None:
+                    metrics.finish_cycle(self.module_id, duration_ms, status=status, kind="poll")
+                    if token is not None:
+                        metrics.end_context(token)
+            await self.ctx.core_db.finish_run(run_id, status, message)
+            if cancelled:
+                raise asyncio.CancelledError
             try:
                 await asyncio.wait_for(self._stopping.wait(), timeout=max(10, self.interval_seconds))
             except asyncio.TimeoutError:

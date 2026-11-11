@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from .config import Settings
+from .performance import CollectorPerformanceMetrics
 
 
 class GameApiError(RuntimeError):
@@ -24,12 +25,13 @@ USER_AGENT = "MultidonateStatsCollector/0.3 (read-only)"
 class GameApiClient:
     """Read-only client: intentionally exposes GET and SSE only, never POST."""
 
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, performance_metrics: CollectorPerformanceMetrics | None = None):
         if not settings.game_lsid:
             raise ValueError("GAME_LSID не задан: заполните .env")
         if not settings.game_channel:
             raise ValueError("GAME_CHANNEL не задан: заполните .env")
         self.settings = settings
+        self.performance_metrics = performance_metrics
         self.log = logging.getLogger("game_api")
         self._semaphore = asyncio.Semaphore(settings.max_concurrent_requests)
         self._pace_lock = asyncio.Lock()
@@ -102,23 +104,35 @@ class GameApiClient:
     async def get_json(self, path: str, params: dict[str, Any] | None = None) -> Any:
         path = self._check_path(path)
         safe_path = self._safe_path(path)
-        async with self._semaphore:
-            await self._pace()
-            started = time.monotonic()
-            try:
-                response = await self._client.get(path, params=params)
-                elapsed = (time.monotonic() - started) * 1000
-                self._raise_for_status(response, safe_path)
+        cycle_started = time.perf_counter()
+        parse_ms = 0.0
+        try:
+            async with self._semaphore:
+                await self._pace()
                 try:
-                    data = response.json()
-                except ValueError:  # json.JSONDecodeError is a subclass
-                    raise GameApiError(f"{safe_path}: ответ не является JSON") from None
-                self.log.debug("GET %s -> %s (%.0f ms)", safe_path, response.status_code, elapsed)
-                return data
-            except httpx.HTTPError as exc:
-                # Never echo the exception string: httpx may include a full URL
-                # with query parameters such as requested player logins.
-                raise GameApiError(f"{safe_path}: {type(exc).__name__}") from None
+                    response = await self._client.get(path, params=params)
+                    self._raise_for_status(response, safe_path)
+                    parse_started = time.perf_counter()
+                    try:
+                        data = response.json()
+                    except ValueError:  # json.JSONDecodeError is a subclass
+                        raise GameApiError(f"{safe_path}: ответ не является JSON") from None
+                    finally:
+                        parse_elapsed = (time.perf_counter() - parse_started) * 1000
+                        parse_ms += parse_elapsed
+                        if self.performance_metrics is not None:
+                            self.performance_metrics.record("parse_ms", parse_elapsed)
+                    elapsed = (time.perf_counter() - cycle_started) * 1000
+                    self.log.debug("GET %s -> %s (%.0f ms)", safe_path, response.status_code, elapsed)
+                    return data
+                except httpx.HTTPError as exc:
+                    # Never echo the exception string: httpx may include a full URL
+                    # with query parameters such as requested player logins.
+                    raise GameApiError(f"{safe_path}: {type(exc).__name__}") from None
+        finally:
+            if self.performance_metrics is not None:
+                http_ms = max(0.0, (time.perf_counter() - cycle_started) * 1000 - parse_ms)
+                self.performance_metrics.record("http_ms", http_ms)
 
     async def stream_sse(self, path: str) -> AsyncIterator[dict[str, str]]:
         """Yield SSE event objects: {event, data, id, retry}. Reconnect is caller's job."""

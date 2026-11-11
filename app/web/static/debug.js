@@ -33,12 +33,81 @@
     $("#request-routes").innerHTML = table(["Маршрут","Запросы","Ошибки","Среднее","Максимум"],(requests.routes || []).map(row => [row.route,number(row.requests),number(row.errors),`${number(row.average_duration_ms)} мс`,`${number(row.max_duration_ms)} мс`]));
     $("#request-recent").innerHTML = table(["Время","Метод","Маршрут","Код","Длительность"],(requests.recent || []).slice(0,40).map(row => [date(row.at),row.method,row.route,number(row.status),`${number(row.duration_ms)} мс`]));
   }
+  function renderPerformance(performance) {
+    const modules = performance.modules || {};
+    const loop = performance.event_loop || {};
+    const fmt = value => value == null ? "—" : `${number(value)} мс`;
+    const summary = [
+      ["Средний lag", fmt(loop.avg_ms)],
+      ["P95 lag", fmt(loop.p95_ms)],
+      ["Максимум lag", fmt(loop.max_ms)],
+      ["Пики ≥ 50 мс", number(loop.over_50_ms || 0)],
+      ["Пики ≥ 100 мс", number(loop.over_100_ms || 0)],
+      ["Окно измерений", `${number(loop.window_seconds || 0)} сек.`],
+    ];
+    $("#event-loop-summary").innerHTML = summary.map(([label, value]) =>
+      `<div class="card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
+    ).join("");
+
+    const samples = loop.samples || [];
+    if (!samples.length) {
+      $("#event-loop-chart").innerHTML = '<div class="empty">Монитор event loop ещё не собрал измерения.</div>';
+    } else {
+      const values = samples.map(item => Math.max(0, Number(item.lag_ms) || 0));
+      const max = Math.max(5, ...values);
+      const width = 900, height = 170, left = 44, right = 12, top = 12, bottom = 28;
+      const plotWidth = width - left - right, plotHeight = height - top - bottom;
+      const points = values.map((value, index) => {
+        const x = left + (values.length <= 1 ? 0 : index * plotWidth / (values.length - 1));
+        const y = top + (1 - value / max) * plotHeight;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(" ");
+      const grid = [0, 0.5, 1].map(part => {
+        const y = top + part * plotHeight;
+        return `<line x1="${left}" y1="${y}" x2="${width-right}" y2="${y}" class="perf-grid"/><text x="${left-8}" y="${y+4}" text-anchor="end" class="perf-axis">${number(Math.round(max * (1-part)))} ms</text>`;
+      }).join("");
+      const first = date(samples[0].at);
+      const last = date(samples[samples.length - 1].at);
+      $("#event-loop-chart").innerHTML = `<div class="perf-chart-scroll"><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Задержка event loop за последнее окно">
+        ${grid}<polyline class="perf-line" points="${points}"/>
+        <text x="${left}" y="${height-6}" class="perf-axis">${escapeHtml(first)}</text>
+        <text x="${width-right}" y="${height-6}" text-anchor="end" class="perf-axis">${escapeHtml(last)}</text>
+      </svg></div>`;
+    }
+
+    const moduleRows = Object.entries(modules).map(([id, item]) => {
+      const last = item.last || {};
+      const phases = item.phases || {};
+      const pair = (name) => last.kind === "sse_event" && name === "http_ms" ? "— (SSE)" : `${fmt(last[name])} / ${fmt(phases[name]?.avg_ms)}`;
+      return [
+        id, `${last.kind || "—"} · ${last.status || "—"}`,
+        pair("http_ms"), pair("parse_ms"), pair("db_ms"), pair("processing_ms"),
+        pair("total_ms"), fmt(phases.total_ms?.p95_ms), fmt(phases.total_ms?.max_ms),
+        number(item.cycles_total || 0),
+      ];
+    });
+    $("#collector-performance").innerHTML = table(
+      ["Модуль", "Тип / статус", "HTTP послед. / ср.", "JSON послед. / ср.", "SQLite послед. / ср.",
+       "Python послед. / ср.", "Всего послед. / ср.", "P95 всего", "Макс. всего", "Циклов"],
+      moduleRows
+    );
+
+    const recentRows = (performance.recent_cycles || []).slice(0, 40).map(item => [
+      date(item.at), item.module, item.kind, item.status,
+      item.kind === "sse_event" ? "— (SSE)" : fmt(item.http_ms), fmt(item.parse_ms), fmt(item.db_ms),
+      fmt(item.processing_ms), fmt(item.total_ms),
+    ]);
+    $("#collector-recent").innerHTML = table(
+      ["Время", "Модуль", "Тип", "Статус", "HTTP", "JSON", "SQLite", "Python", "Всего"],
+      recentRows
+    );
+  }
   async function loadLogs() {
     try { const data = await api(`/api/debug/logs?limit=${encodeURIComponent($("#log-limit").value)}`); $("#logs").innerHTML = (data.files || []).map((file,index) => `<details class="log-file" ${index === 0 ? "open" : ""}><summary>${escapeHtml(file.name)} · ${escapeHtml(bytes(file.size_bytes))} · ${escapeHtml(date(file.modified_at))}</summary><div class="log-lines"><pre>${escapeHtml((file.lines || []).join("\n") || "Файл пуст.")}</pre></div></details>`).join("") || '<div class="empty">Файлы логов пока не созданы.</div>'; }
     catch (error) { $("#logs").innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`; }
   }
   async function loadOverview() {
-    try { const data = await api("/api/debug/overview"); renderServer(data.server); renderModules(data.modules || []); renderDatabases(data.databases || {}); renderRequests(data.requests || {}); $("#updated").textContent = `Обновлено: ${date(data.generated_at)}`; $("#load-error").textContent = ""; return true; }
+    try { const data = await api("/api/debug/overview"); renderServer(data.server); renderModules(data.modules || []); renderDatabases(data.databases || {}); renderRequests(data.requests || {}); renderPerformance(data.performance || {}); $("#updated").textContent = `Обновлено: ${date(data.generated_at)}`; $("#load-error").textContent = ""; return true; }
     catch (error) { if (error.status === 401 || error.status === 404) showLogin(); else $("#load-error").textContent = error.message; return false; }
   }
   async function startDashboard() { showDashboard(); const ok = await loadOverview(); if (!ok) return; await loadLogs(); clearInterval(state.timer); state.timer = setInterval(async () => { await loadOverview(); if (!$("#tab-logs").hidden) await loadLogs(); },10000); }

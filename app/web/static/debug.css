@@ -46,6 +46,14 @@ table { width:100%; border-collapse:collapse; font-size:11px; text-align:left; }
 th,td { padding:9px 11px; border-bottom:1px solid var(--line); vertical-align:top; }
 th { color:#9eafc5; font-size:10px; background:#101823; white-space:nowrap; } td { color:#d0dae8; }
 .compact { grid-template-columns:repeat(4,minmax(0,1fr)); margin-top:0; } .compact .card strong { font-size:16px; }
+.metric-description { margin:0 0 10px; font-size:11px; }
+.performance-chart { width:100%; overflow:hidden; border:1px solid var(--line); border-radius:10px; background:#0e1722; }
+.perf-chart-scroll { width:100%; overflow-x:auto; }
+.perf-chart-scroll svg { display:block; width:100%; min-width:620px; height:auto; }
+.perf-grid { stroke:#273548; stroke-width:1; }
+.perf-axis { fill:#8294ad; font-size:10px; }
+.perf-line { fill:none; stroke:#83b4f2; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+#collector-performance, #collector-recent { margin-top:10px; }
 .log-tools { display:flex; align-items:end; gap:10px; margin:12px 0; } .log-tools label { display:grid; gap:4px; width:160px; }
 .log-file { margin-top:12px; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
 .log-file summary { padding:10px 12px; cursor:pointer; background:#101823; color:#c8d7e9; font-size:11px; }
