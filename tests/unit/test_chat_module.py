@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.core.database import CoreDatabase
+from app.core.module import ModuleContext
+from app.modules.chat.module import ChatModule
+from app.web.api import router as public_router
+
+
+class FakeApi:
+    def __init__(self):
+        self.responses = {"city": [], "mine": []}
+        self.calls: list[str] = []
+
+    async def get_json(self, path: str, params=None):
+        self.calls.append(path)
+        room = parse_qs(urlsplit(path).query).get("room", [""])[0]
+        if self.responses[room]:
+            return self.responses[room].pop(0)
+        return {"ok": True, "chat": [], "chatDel": [], "c": 0}
+
+
+class ChatModuleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.core = CoreDatabase(self.root / "core.sqlite3")
+        asyncio.run(self.core.open())
+        self.api = FakeApi()
+        self.module = ChatModule(
+            ModuleContext(api=self.api, core_db=self.core, data_dir=self.root / "modules"),
+            max_db_bytes=2 * 1024 * 1024,
+        )
+        asyncio.run(self.module.initialize())
+
+    def tearDown(self):
+        asyncio.run(self.module.close())
+        asyncio.run(self.core.close())
+        self.temp.cleanup()
+
+    def feed(self, room, messages=(), *, cursor=1, deleted=()):
+        self.api.responses[room].append({
+            "ok": True,
+            "chat": list(messages),
+            "chatDel": list(deleted),
+            "c": cursor,
+            "unexpected_private": "must not be stored",
+        })
+
+    def test_collects_only_public_allowlisted_messages_and_deduplicates_mentions(self):
+        self.feed("city", [
+            {"id": 1, "l": "alpha", "n": "Alpha", "t": "hello @beta and @BETA @unknown", "at": 1794268800000, "extra": "drop"},
+            {"id": 2, "l": "beta", "n": "Beta", "t": "reply @alpha @beta", "at": 1794268860000},
+            {"id": 3, "l": "gamma", "t": "event", "at": 1794268860000, "ev": True},
+            {"id": 4, "l": "gamma", "t": "system", "at": 1794268860000, "sys": True},
+            {"id": 5, "l": "gamma", "t": "direct", "at": 1794268860000, "k": "dm"},
+            {"id": 6, "l": "gamma", "t": "guild", "at": 1794268860000, "tb": "gl"},
+            {"id": 7, "l": "not valid!", "t": "invalid sender", "at": 1794268860000},
+            {"id": 8, "l": "gamma", "t": "unknown category", "at": 1794268860000, "k": "unknown"},
+        ])
+        self.feed("mine", [
+            {"id": "mine-1", "l": "delta", "n": "Delta", "t": "mine @alpha", "at": 1794268920000, "rm": "mine"}
+        ], cursor=3)
+
+        asyncio.run(self.module.collect_once())
+
+        db = self.module.db.db
+        rows = db.execute("SELECT room, message_id, sender_login, message_text FROM chat_messages ORDER BY message_id").fetchall()
+        self.assertEqual([(r["room"], r["message_id"], r["sender_login"]) for r in rows], [
+            ("city", "1", "alpha"), ("city", "2", "beta"), ("mine", "mine-1", "delta")
+        ])
+        mentions = db.execute(
+            "SELECT target_login, COUNT(*) AS n FROM chat_mentions GROUP BY target_login ORDER BY target_login"
+        ).fetchall()
+        self.assertEqual([(r["target_login"], r["n"]) for r in mentions], [
+            ("alpha", 2), ("beta", 1), ("unknown", 1)
+        ])
+        self.assertIsNotNone(asyncio.run(self.core.get_player("alpha")))
+        self.assertIsNotNone(asyncio.run(self.core.get_player("beta")))
+        self.assertIsNotNone(asyncio.run(self.core.get_player("delta")))
+        self.assertIsNone(asyncio.run(self.core.get_player("unknown")))
+        self.assertIsNone(asyncio.run(self.core.get_player("gamma")))
+
+        saved = db.execute("SELECT * FROM chat_messages WHERE message_id='1'").fetchone()
+        self.assertNotIn("extra", dict(saved).keys())
+        table_names = {r["name"] for r in db.execute("SELECT name FROM sqlite_master")}
+        self.assertNotIn("unexpected_private", table_names)
+
+    def test_cursor_is_used_for_incremental_get_and_deletions_remove_mentions(self):
+        self.feed("city", [
+            {"id": 11, "l": "alpha", "t": "hello @beta", "at": 1794268800000}
+        ], cursor=45)
+        asyncio.run(self.module.collect_once())
+        self.feed("city", [], cursor=46, deleted=[11])
+        asyncio.run(self.module.collect_once())
+
+        self.assertTrue(any("?room=city&c=45" in path for path in self.api.calls))
+        self.assertEqual(self.module.db.db.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0], 0)
+        self.assertEqual(self.module.db.db.execute("SELECT COUNT(*) FROM chat_mentions").fetchone()[0], 0)
+
+    def test_profile_and_dashboard_aggregate_messages_and_pings(self):
+        self.feed("city", [
+            {"id": 21, "l": "alpha", "n": "Alpha", "t": "hello @beta @unknown", "at": 1794268800000},
+            {"id": 22, "l": "beta", "n": "Beta", "t": "hi @alpha", "at": 1794268860000},
+            {"id": 23, "l": "alpha", "n": "Alpha", "t": "another message", "at": 1794268920000},
+        ], cursor=70)
+        asyncio.run(self.module.collect_once())
+
+        profile = asyncio.run(self.module.player_profile("alpha"))
+        self.assertTrue(profile["available"])
+        self.assertEqual(profile["stats"], {"messages_sent": 2, "pings_received": 1, "pings_sent": 2})
+        self.assertEqual(len(profile["messages"]), 2)
+        self.assertEqual(profile["pings"][0]["sender_login"], "beta")
+
+        dashboard = asyncio.run(self.module.normalized_view(20))
+        self.assertEqual(dashboard["counts"], {"messages": 3, "senders": 2, "mentions": 3})
+        self.assertEqual(dashboard["top_senders"][0]["sender_login"], "alpha")
+        unknown_ping = next(item for item in dashboard["top_pinged"] if item["login"] == "unknown")
+        self.assertFalse(unknown_ping["known_player"])
+        self.assertEqual(len(dashboard["timeline"]), 30)
+        self.assertGreater(dashboard["storage"]["limit_bytes"], 0)
+
+    def test_public_player_api_exposes_chat_section_for_known_sender(self):
+        self.feed("city", [
+            {"id": 31, "l": "alpha", "n": "Alpha", "t": "message @beta", "at": 1794268800000}
+        ])
+        asyncio.run(self.module.collect_once())
+
+        class Registry:
+            def all(inner_self):
+                return [self.module]
+
+            def get(inner_self, module_id):
+                return self.module if module_id == "chat" else None
+
+        app = FastAPI()
+        app.include_router(public_router)
+        app.state.module_registry = Registry()
+        app.state.core_db = self.core
+        client = TestClient(app)
+        try:
+            response = client.get("/api/players/alpha")
+        finally:
+            client.close()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["modules"]["chat"]["stats"]["messages_sent"], 1)
+
+    def test_database_cap_prunes_oldest_rows_and_keeps_physical_file_bounded(self):
+        long_text = "x" * 2500
+        for room in ("city", "mine"):
+            messages = [
+                {"id": f"{room}-{index}", "l": f"player{index % 20}", "t": long_text, "at": 1794268800000 + index}
+                for index in range(500)
+            ]
+            self.feed(room, messages, cursor=500)
+        asyncio.run(self.module.collect_once())
+
+        physical_size = self.module._database_bytes()
+        self.assertLessEqual(physical_size, self.module.max_db_bytes)
+        remaining = self.module.db.db.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0]
+        self.assertGreater(remaining, 0)
+        self.assertLess(remaining, 1000)
+
+
+if __name__ == "__main__":
+    unittest.main()

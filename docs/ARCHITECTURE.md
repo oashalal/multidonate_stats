@@ -13,12 +13,13 @@ Game API (GET / SSE)
 GameApiClient -- cookie только в памяти; ограничение частоты; без POST
         |
         v
-ModuleRegistry -> Auction / City / Mine / Quest / Arena / Crafts
+ModuleRegistry -> Auction / City / Mine / Quest / Chat / Arena / Crafts
         |
         +----> data/modules/auction.sqlite3
         +----> data/modules/city.sqlite3
         +----> data/modules/mine.sqlite3
         +----> data/modules/quest.sqlite3
+        +----> data/modules/chat.sqlite3
         +----> data/modules/arena.sqlite3
         +----> data/modules/crafts.sqlite3
         |
@@ -72,3 +73,10 @@ FastAPI -> player-friendly frontend
 ## Добавление модуля
 
 Создать `app/modules/<id>/module.py`, унаследовать `BaseModule`, определить `module_id`, `display_name`, `collect_once()`, `normalized_view()` и `player_profile()`, а затем экспортировать `MODULE_CLASS`. Полный порядок описан в [MODULE_AUTHORING.md](MODULE_AUTHORING.md).
+
+
+## Публичные чаты
+
+Модуль `chat` получает сообщения через read-only `GET /api/chat/feed?room=city|mine` с курсором `c`. Он не вызывает клиентскую команду регистрации наблюдателя, не отправляет сообщения и не выполняет модерацию. Городская лента включает общий и торговый чат, лента шахты — публичный чат шахты. Личные и гильдейские сообщения, системные и event-записи исключаются.
+
+Для чата действует отдельный физический лимит SQLite: учитываются основной файл, WAL и SHM. При превышении лимита старейшие сообщения удаляются пакетами; связанные упоминания удаляются через внешний ключ, а файл уплотняется. Профиль и статистика отражают сохранённую часть истории, ограниченную этим лимитом.

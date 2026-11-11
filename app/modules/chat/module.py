@@ -1,0 +1,506 @@
+from __future__ import annotations
+
+import asyncio
+import re
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from app.core.config import settings
+from app.core.module import BaseModule, ModuleContext
+from app.core.utils import utc_now, valid_login
+
+
+ROOMS = ("city", "mine")
+PROFILE_LIMIT = 30
+MENTION_RE = re.compile(
+    r"(?<!\S)@([a-z0-9_.-]{1,64})(?![a-z0-9_.-])",
+    re.IGNORECASE,
+)
+
+
+class ChatModule(BaseModule):
+    module_id = "chat"
+    display_name = "Чаты"
+    description = "Публичные сообщения городского чата и чата шахты, статистика упоминаний."
+    interval_seconds = 30
+
+    def __init__(self, ctx: ModuleContext, max_db_bytes: int | None = None):
+        super().__init__(ctx)
+        self.interval_seconds = settings.chat_interval_seconds
+        self.max_db_bytes = int(max_db_bytes if max_db_bytes is not None else settings.chat_db_max_bytes)
+        if self.max_db_bytes < 64 * 1024:
+            raise ValueError("Лимит базы чата должен быть не меньше 64 KiB")
+
+    async def on_initialize(self) -> None:
+        db = self.db.db
+        db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                room TEXT NOT NULL CHECK(room IN ('city', 'mine')),
+                message_id TEXT NOT NULL,
+                sender_login TEXT NOT NULL COLLATE NOCASE,
+                display_name TEXT,
+                message_text TEXT NOT NULL,
+                message_kind TEXT NOT NULL DEFAULT 'general'
+                    CHECK(message_kind IN ('general', 'trade')),
+                sent_at TEXT,
+                received_at TEXT NOT NULL,
+                PRIMARY KEY(room, message_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_sender_time
+                ON chat_messages(sender_login, sent_at DESC, received_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_time
+                ON chat_messages(sent_at DESC, received_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_room_time
+                ON chat_messages(room, sent_at DESC, received_at DESC);
+
+            CREATE TABLE IF NOT EXISTS chat_mentions (
+                room TEXT NOT NULL,
+                message_id TEXT NOT NULL,
+                target_login TEXT NOT NULL COLLATE NOCASE,
+                sender_login TEXT NOT NULL COLLATE NOCASE,
+                sent_at TEXT,
+                PRIMARY KEY(room, message_id, target_login),
+                FOREIGN KEY(room, message_id)
+                    REFERENCES chat_messages(room, message_id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_chat_mentions_target_time
+                ON chat_mentions(target_login, sent_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_chat_mentions_sender_time
+                ON chat_mentions(sender_login, sent_at DESC);
+
+            CREATE TABLE IF NOT EXISTS chat_cursors (
+                room TEXT PRIMARY KEY CHECK(room IN ('city', 'mine')),
+                cursor INTEGER NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """
+        )
+        db.commit()
+        await self._enforce_db_limit()
+
+    @staticmethod
+    def _message_id(value: Any) -> str | None:
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            return None
+        result = str(value).strip()
+        return result[:128] if result and len(result) <= 128 else None
+
+    @staticmethod
+    def _timestamp(value: Any) -> str | None:
+        try:
+            if isinstance(value, bool):
+                return None
+            if isinstance(value, (int, float)):
+                # site-chat.js formats the value with new Date(value): the feed uses milliseconds.
+                if not 0 < float(value) < 4102444800000:
+                    return None
+                parsed = datetime.fromtimestamp(float(value) / 1000, tz=timezone.utc)
+            elif isinstance(value, str) and value.strip():
+                raw = value.strip()
+                if raw.endswith("Z"):
+                    raw = raw[:-1] + "+00:00"
+                parsed = datetime.fromisoformat(raw)
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                parsed = parsed.astimezone(timezone.utc)
+            else:
+                return None
+            return parsed.isoformat(timespec="milliseconds")
+        except (OverflowError, OSError, TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _normalize_message(cls, room: str, message: Any) -> dict[str, Any] | None:
+        """Project a public chat message onto an explicit, non-sensitive field allowlist."""
+        if room not in ROOMS or not isinstance(message, dict):
+            return None
+        if message.get("sys") or message.get("ev") or message.get("to") or message.get("dm"):
+            return None
+        if message.get("k") not in (None, "", "tr"):
+            return None
+        tab = message.get("tb")
+        if tab not in (None, "", "g", "tr", "mn"):
+            return None
+        if room == "city" and tab == "mn":
+            return None
+        if room == "mine" and tab in ("g", "tr"):
+            return None
+        tagged_room = message.get("rm")
+        if tagged_room not in (None, "", room):
+            return None
+
+        message_id = cls._message_id(message.get("id"))
+        sender = valid_login(message.get("l"))
+        text = message.get("t")
+        if not message_id or not sender or not isinstance(text, str):
+            return None
+        text = text.strip()
+        if not text:
+            return None
+
+        display_name = message.get("n")
+        if not isinstance(display_name, str):
+            display_name = None
+        else:
+            display_name = display_name.strip()[:80] or None
+
+        return {
+            "room": room,
+            "message_id": message_id,
+            "sender_login": sender,
+            "display_name": display_name,
+            "message_text": text[:4000],
+            "message_kind": "trade" if message.get("k") == "tr" or tab == "tr" else "general",
+            "sent_at": cls._timestamp(message.get("at")),
+        }
+
+    @staticmethod
+    def _mentions(text: str, sender_login: str) -> list[str]:
+        found: set[str] = set()
+        for match in MENTION_RE.finditer(text):
+            target = valid_login(match.group(1))
+            if target and target.casefold() != sender_login.casefold():
+                found.add(target)
+        return sorted(found)
+
+    @staticmethod
+    def _cursor(value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int) and value >= 0:
+            return value
+        if isinstance(value, float) and value.is_integer() and value >= 0:
+            return int(value)
+        if isinstance(value, str) and value.isdigit():
+            return int(value)
+        return None
+
+    async def collect_once(self) -> None:
+        errors: list[str] = []
+        for room in ROOMS:
+            cursor_row = self.db.db.execute(
+                "SELECT cursor FROM chat_cursors WHERE room=?", (room,)
+            ).fetchone()
+            cursor = int(cursor_row["cursor"]) if cursor_row else None
+            path = f"/api/chat/feed?room={room}"
+            if cursor is not None:
+                path += f"&c={cursor}"
+
+            try:
+                payload = await self.ctx.api.get_json(path)
+            except Exception as exc:  # noqa: BLE001 - independent public room boundary
+                errors.append(type(exc).__name__)
+                self.log.warning("Не удалось получить публичную ленту %s: %s", room, type(exc).__name__)
+                continue
+
+            if not isinstance(payload, dict):
+                errors.append("InvalidFeed")
+                continue
+            if payload.get("ok") is False:
+                if payload.get("error") == "чат пока закрыт":
+                    continue
+                errors.append("FeedUnavailable")
+                self.log.warning("Публичная лента %s временно недоступна", room)
+                continue
+
+            messages = payload.get("chat")
+            if not isinstance(messages, list):
+                errors.append("InvalidFeed")
+                continue
+
+            names: dict[str, str | None] = {}
+            db = self.db.db
+            now = utc_now()
+            for raw_message in messages:
+                normalized = self._normalize_message(room, raw_message)
+                if not normalized:
+                    continue
+                mentions = self._mentions(normalized["message_text"], normalized["sender_login"])
+                db.execute(
+                    """
+                    INSERT INTO chat_messages(
+                        room, message_id, sender_login, display_name, message_text,
+                        message_kind, sent_at, received_at
+                    ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(room, message_id) DO UPDATE SET
+                        sender_login=excluded.sender_login,
+                        display_name=excluded.display_name,
+                        message_text=excluded.message_text,
+                        message_kind=excluded.message_kind,
+                        sent_at=excluded.sent_at,
+                        received_at=excluded.received_at
+                    """,
+                    (
+                        normalized["room"], normalized["message_id"], normalized["sender_login"],
+                        normalized["display_name"], normalized["message_text"],
+                        normalized["message_kind"], normalized["sent_at"], now,
+                    ),
+                )
+                db.execute(
+                    "DELETE FROM chat_mentions WHERE room=? AND message_id=?",
+                    (room, normalized["message_id"]),
+                )
+                db.executemany(
+                    """
+                    INSERT OR IGNORE INTO chat_mentions(
+                        room, message_id, target_login, sender_login, sent_at
+                    ) VALUES(?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (room, normalized["message_id"], target, normalized["sender_login"], normalized["sent_at"])
+                        for target in mentions
+                    ],
+                )
+                names[normalized["sender_login"]] = normalized["display_name"]
+
+            deletions = payload.get("chatDel", [])
+            if isinstance(deletions, list):
+                ids = [message_id for item in deletions if (message_id := self._message_id(item))]
+                db.executemany(
+                    "DELETE FROM chat_messages WHERE room=? AND message_id=?",
+                    [(room, message_id) for message_id in ids],
+                )
+
+            next_cursor = self._cursor(payload.get("c"))
+            if next_cursor is not None and (cursor is None or next_cursor > cursor):
+                db.execute(
+                    """
+                    INSERT INTO chat_cursors(room, cursor, updated_at) VALUES(?, ?, ?)
+                    ON CONFLICT(room) DO UPDATE SET
+                        cursor=excluded.cursor, updated_at=excluded.updated_at
+                    """,
+                    (room, next_cursor, now),
+                )
+            db.commit()
+            if names:
+                await self.ctx.core_db.add_players(names, self.module_id)
+            await self._enforce_db_limit()
+
+        if errors:
+            raise RuntimeError("Один или несколько публичных чатов временно недоступны")
+
+    def _database_bytes(self) -> int:
+        total = 0
+        for suffix in ("", "-wal", "-shm"):
+            file_path = Path(f"{self.db.path}{suffix}")
+            try:
+                total += file_path.stat().st_size
+            except FileNotFoundError:
+                pass
+        return total
+
+    @staticmethod
+    def _vacuum_file(path: str) -> None:
+        connection = sqlite3.connect(path, timeout=60)
+        try:
+            connection.execute("PRAGMA busy_timeout=60000")
+            connection.execute("VACUUM")
+        finally:
+            connection.close()
+
+    async def _enforce_db_limit(self) -> int:
+        """Keep the physical SQLite footprint under the configured cap."""
+        db = self.db.db
+        db.commit()
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        size = self._database_bytes()
+        if size < self.max_db_bytes:
+            return 0
+
+        removed = 0
+        target_size = int(self.max_db_bytes * 0.80)
+        while size > target_size:
+            total_rows = int(db.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0])
+            batch_size = max(100, min(10000, (total_rows + 3) // 4))
+            rows = db.execute(
+                """
+                SELECT room, message_id FROM chat_messages
+                ORDER BY COALESCE(sent_at, received_at) ASC, received_at ASC
+                LIMIT ?
+                """,
+                (batch_size,),
+            ).fetchall()
+            if not rows:
+                break
+            keys = [(row["room"], row["message_id"]) for row in rows]
+            db.executemany(
+                "DELETE FROM chat_messages WHERE room=? AND message_id=?",
+                keys,
+            )
+            db.commit()
+            removed += len(keys)
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            await asyncio.to_thread(self._vacuum_file, str(self.db.path))
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            size = self._database_bytes()
+
+        if size > self.max_db_bytes:
+            raise RuntimeError("Не удалось уложить базу публичного чата в заданный лимит")
+        if removed:
+            self.log.warning(
+                "Размер базы чата превысил лимит: удалено старых сообщений %s, размер %s байт",
+                removed, size,
+            )
+        return removed
+
+    async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
+        safe_limit = max(1, min(int(limit), 200))
+        db = self.db.db
+        today = datetime.now(timezone.utc).date()
+        start_day = today - timedelta(days=29)
+        start_at = datetime.combine(start_day, datetime.min.time(), tzinfo=timezone.utc).isoformat(timespec="milliseconds")
+        grouped = db.execute(
+            """
+            SELECT substr(sent_at, 1, 10) AS day, COUNT(*) AS messages
+            FROM chat_messages
+            WHERE sent_at >= ?
+            GROUP BY substr(sent_at, 1, 10)
+            ORDER BY day
+            """,
+            (start_at,),
+        ).fetchall()
+        by_day = {row["day"]: int(row["messages"]) for row in grouped}
+        timeline = [
+            {"date": (start_day + timedelta(days=offset)).isoformat(),
+             "messages": by_day.get((start_day + timedelta(days=offset)).isoformat(), 0)}
+            for offset in range(30)
+        ]
+
+        totals = db.execute(
+            """
+            SELECT COUNT(*) AS messages,
+                   COUNT(DISTINCT sender_login) AS senders
+            FROM chat_messages
+            """
+        ).fetchone()
+        mention_total = db.execute("SELECT COUNT(*) FROM chat_mentions").fetchone()[0]
+
+        top_senders = [
+            dict(row) for row in db.execute(
+                """
+                SELECT sender_login,
+                       COALESCE(
+                           (SELECT current.display_name FROM chat_messages current
+                            WHERE current.sender_login=message.sender_login
+                            ORDER BY COALESCE(current.sent_at, current.received_at) DESC
+                            LIMIT 1),
+                           sender_login
+                       ) AS display_name,
+                       COUNT(*) AS message_count,
+                       MAX(COALESCE(sent_at, received_at)) AS last_message_at
+                FROM chat_messages message
+                GROUP BY sender_login
+                ORDER BY message_count DESC, sender_login COLLATE NOCASE
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+        ]
+
+        top_pinged = []
+        ping_rows = db.execute(
+            """
+            SELECT target_login, COUNT(*) AS ping_count,
+                   MAX(COALESCE(sent_at, '')) AS last_ping_at
+            FROM chat_mentions
+            GROUP BY target_login
+            ORDER BY ping_count DESC, target_login COLLATE NOCASE
+            LIMIT ?
+            """,
+            (safe_limit,),
+        ).fetchall()
+        for row in ping_rows:
+            player = await self.ctx.core_db.get_player(row["target_login"])
+            top_pinged.append({
+                "login": row["target_login"],
+                "display_name": player.get("display_name") if player else None,
+                "known_player": bool(player),
+                "ping_count": int(row["ping_count"]),
+                "last_ping_at": row["last_ping_at"] or None,
+            })
+
+        recent = db.execute(
+            """
+            SELECT room, message_id, sender_login, display_name, message_text,
+                   message_kind, sent_at, received_at
+            FROM chat_messages
+            ORDER BY COALESCE(sent_at, received_at) DESC, received_at DESC
+            LIMIT 10
+            """
+        ).fetchall()
+        return {
+            "kind": "chat",
+            "counts": {
+                "messages": int(totals["messages"]),
+                "senders": int(totals["senders"]),
+                "mentions": int(mention_total),
+            },
+            "storage": {
+                "size_bytes": self._database_bytes(),
+                "limit_bytes": self.max_db_bytes,
+            },
+            "timeline": timeline,
+            "top_senders": top_senders,
+            "top_pinged": top_pinged,
+            "recent_messages": [dict(row) for row in recent],
+        }
+
+    async def player_profile(self, login: str) -> dict[str, Any]:
+        normalized = valid_login(login)
+        if not normalized:
+            return {"available": False, "stats": {}, "messages": [], "pings": []}
+        db = self.db.db
+        message_count = int(db.execute(
+            "SELECT COUNT(*) FROM chat_messages WHERE sender_login=? COLLATE NOCASE",
+            (normalized,),
+        ).fetchone()[0])
+        received_count = int(db.execute(
+            "SELECT COUNT(*) FROM chat_mentions WHERE target_login=? COLLATE NOCASE",
+            (normalized,),
+        ).fetchone()[0])
+        sent_count = int(db.execute(
+            "SELECT COUNT(*) FROM chat_mentions WHERE sender_login=? COLLATE NOCASE",
+            (normalized,),
+        ).fetchone()[0])
+
+        messages = db.execute(
+            """
+            SELECT room, message_id, message_text, message_kind, sent_at, received_at
+            FROM chat_messages
+            WHERE sender_login=? COLLATE NOCASE
+            ORDER BY COALESCE(sent_at, received_at) DESC, received_at DESC
+            LIMIT ?
+            """,
+            (normalized, PROFILE_LIMIT),
+        ).fetchall()
+        pings = db.execute(
+            """
+            SELECT mention.room, mention.message_id, mention.sender_login,
+                   message.display_name AS sender_name, message.message_text,
+                   message.message_kind, mention.sent_at, message.received_at
+            FROM chat_mentions mention
+            JOIN chat_messages message
+              ON message.room=mention.room AND message.message_id=mention.message_id
+            WHERE mention.target_login=? COLLATE NOCASE
+            ORDER BY COALESCE(mention.sent_at, message.received_at) DESC,
+                     message.received_at DESC
+            LIMIT ?
+            """,
+            (normalized, PROFILE_LIMIT),
+        ).fetchall()
+        return {
+            "available": bool(message_count or received_count or sent_count),
+            "stats": {
+                "messages_sent": message_count,
+                "pings_received": received_count,
+                "pings_sent": sent_count,
+            },
+            "messages": [dict(row) for row in messages],
+            "pings": [dict(row) for row in pings],
+        }
+
+
+MODULE_CLASS = ChatModule
