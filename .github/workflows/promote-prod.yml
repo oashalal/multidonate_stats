@@ -11,14 +11,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  tests:
+    name: Run required test suite
+    uses: ./.github/workflows/tests.yml
+
   promote:
+    name: Fast-forward prod after green tests
     runs-on: ubuntu-latest
+    needs: tests
     steps:
-      - name: Checkout main
+      - name: Require main branch dispatch
+        run: |
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "Production promotion must be launched from main."
+            exit 1
+          fi
+
+      - name: Checkout the exact tested commit
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
+
       - name: Fast-forward prod
         run: |
+          git fetch origin prod
+          git merge-base --is-ancestor origin/prod HEAD
           git push origin HEAD:refs/heads/prod
