@@ -1,0 +1,18 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra"
+markers = [
+  "unit: isolated unit tests",
+  "integration: tests across multiple application components using temporary SQLite databases",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["app", "main"]
+omit = ["tests/*", "**/__pycache__/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 20
