@@ -53,6 +53,7 @@ class DebugApiTests(unittest.TestCase):
         (self.log_dir / "collector.log").write_text("normal log line\nlsid=my-secret\n", encoding="utf-8")
         self.core_path = self.root / "core.sqlite3"
         self.core_connection = sqlite3.connect(self.core_path, check_same_thread=False)
+        self.core_connection.row_factory = sqlite3.Row
         self.core_connection.execute("CREATE TABLE core_sample(id INTEGER PRIMARY KEY)")
         self.core_connection.execute(
             "CREATE TABLE collection_runs(id INTEGER PRIMARY KEY, module TEXT, started_at TEXT, finished_at TEXT, status TEXT, message TEXT)"
