@@ -197,10 +197,10 @@ async def player_profile(self, login: str) -> dict:
 По умолчанию каждый модуль использует общий экран наблюдений. Backend уже предоставляет:
 
 - `/api/modules/{id}/view`;
-- `/api/modules/{id}/records`;
+- `/api/modules/{id}/normalized` — нормализованные данные модуля (limit: 1–200);
 - `/api/modules/{id}/players/{login}`.
 
-Для единообразия `view_model()` должен возвращать поля `id`, `title`, `description`, `columns`, `summary`. Если у модуля появится сложный специализированный экран (например графики цен), добавьте endpoint в `app/web/api.py` и отдельный frontend renderer, сохранив общие навигацию, статус сбора, оформление ошибок и переходы к профилям игроков.
+Для единообразия `view_model()` должен возвращать поля `id`, `title`, `description` и `summary`. Если у модуля появится сложный специализированный экран (например графики цен), добавьте endpoint в `app/web/api.py` и отдельный frontend renderer, сохранив общие навигацию, статус сбора, оформление ошибок и переходы к профилям игроков.
 
 Не передавайте в web JSON целиком секреты, cookie, заголовки запросов или конфигурацию сервера.
 
@@ -220,8 +220,9 @@ async def run_forever(self):
                 await self.save_event("confirmed_event_name", event_key, payload)
         except asyncio.CancelledError:
             raise
-        except Exception:
-            self.log.exception("SSE connection failed")
+        except Exception as exc:  # noqa: BLE001 - boundary of external stream
+            # Exception text/traceback may contain URL, query string or body.
+            self.log.warning("SSE connection failed: %s", type(exc).__name__)
             await asyncio.sleep(5)
 ```
 
@@ -234,7 +235,8 @@ async def run_forever(self):
 - Не логируйте `GAME_LSID`, заголовки `Cookie` или полные URL, если query содержит личные данные.
 - Сначала используйте `tools/probe_endpoints.py` и проверяйте response status/schema.
 - До включения нового модуля протестируйте его на небольшом наборе запросов, с интервалом не ниже нескольких минут.
-- Проверьте `python -m compileall .`, работу сохранения в отдельную тестовую SQLite и ответ `/api/modules`.
+- Добавьте unit/integration/regression-тесты, использующие временную SQLite и mock HTTP.
+- Выполните команды из раздела тестирования в корневом AGENTS.md, включая pytest с coverage (минимум 70%).
 
 ## 12. Чек-лист перед подключением
 
