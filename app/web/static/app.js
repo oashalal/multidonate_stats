@@ -421,13 +421,13 @@ function renderQuest(data) {
   </section>${historyHtml}`;
 }
 
-function renderChat(data) {
-  const counts = data.counts || {};
-  const points = Array.isArray(data.timeline) ? data.timeline : [];
-  const max = Math.max(1, ...points.map(point => Number(point.messages) || 0));
-  const width = 760, height = 230, left = 44, right = 14, top = 16, bottom = 32;
-  const coords = points.map((point, index) => ({
-    x: left + (points.length <= 1 ? 0 : index * (width - left - right) / (points.length - 1)),
+function renderChatTimeline(points, mode = "day") {
+  const values = Array.isArray(points) ? points : [];
+  if (!values.length) return empty("Истории сообщений пока нет.");
+  const max = Math.max(1, ...values.map(point => Number(point.messages) || 0));
+  const width = 600, height = 210, left = 42, right = 12, top = 14, bottom = 30;
+  const coords = values.map((point, index) => ({
+    x: left + (values.length <= 1 ? 0 : index * (width - left - right) / (values.length - 1)),
     y: top + (1 - (Number(point.messages) || 0) / max) * (height - top - bottom),
     value: Number(point.messages) || 0,
   }));
@@ -437,34 +437,49 @@ function renderChat(data) {
     const value = Math.round(max * (1 - fraction));
     return `<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" class="chat-chart-grid"/><text x="${left - 9}" y="${y + 4}" text-anchor="end" class="chat-chart-axis">${numberText(value)}</text>`;
   }).join("");
-  const firstDate = points[0]?.date || "";
-  const lastDate = points[points.length - 1]?.date || "";
-  const chart = points.length ? `<div class="chat-chart-wrap">
-    <svg class="chat-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Количество публичных сообщений по дням за последние 30 дней">
+  const label = value => {
+    if (!value) return "—";
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return String(value);
+    return mode === "hour"
+      ? parsed.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
+      : shortDate(value);
+  };
+  const first = mode === "hour" ? values[0]?.hour : values[0]?.date;
+  const last = mode === "hour" ? values[values.length - 1]?.hour : values[values.length - 1]?.date;
+  const period = mode === "hour" ? "по часам за последние 24 часа" : "по дням за последние 30 дней";
+  return `<div class="chat-chart-wrap">
+    <svg class="chat-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Количество публичных сообщений ${period}">
       ${grid}
       <polyline class="chat-chart-line" points="${polyline}"/>
       ${coords.filter((point, index) => point.value > 0 && (index === 0 || index === coords.length - 1 || point.value === max)).map(point => `<circle class="chat-chart-dot" cx="${point.x}" cy="${point.y}" r="3.5"/>`).join("")}
-      <text x="${left}" y="${height - 7}" class="chat-chart-axis">${escapeHtml(shortDate(firstDate))}</text>
-      <text x="${width - right}" y="${height - 7}" text-anchor="end" class="chat-chart-axis">${escapeHtml(shortDate(lastDate))}</text>
+      <text x="${left}" y="${height - 7}" class="chat-chart-axis">${escapeHtml(label(first))}</text>
+      <text x="${width - right}" y="${height - 7}" text-anchor="end" class="chat-chart-axis">${escapeHtml(label(last))}</text>
     </svg>
-  </div>` : empty("Истории сообщений пока нет.");
+  </div>`;
+}
+
+function renderChat(data) {
+  const counts = data.counts || {};
   const senderRows = data.top_senders || [];
   const pingRows = data.top_pinged || [];
   const recentRows = data.recent_messages || [];
-  const storage = data.storage || {};
-  const storageLabel = storage.limit_bytes
-    ? `${(Number(storage.size_bytes || 0) / 1048576).toFixed(1)} из ${(Number(storage.limit_bytes) / 1048576).toFixed(0)} MiB`
-    : "—";
   return `
     <section class="chat-hero-metrics metric-grid">
       ${metric("Сообщений в хранилище", numberText(counts.messages ?? 0))}
       ${metric("Авторов", numberText(counts.senders ?? 0))}
       ${metric("Упоминаний", numberText(counts.mentions ?? 0))}
     </section>
-    <section class="panel content-panel chat-chart-panel">
-      <div class="panel-head"><div><h2>Активность чатов</h2><p>Количество публичных сообщений по дням · последние 30 дней</p></div><span class="count-chip">30 дней</span></div>
-      ${chart}
-    </section>
+    <div class="chat-charts-grid">
+      <section class="panel content-panel chat-chart-panel">
+        <div class="panel-head"><div><h2>Активность по дням</h2><p>Количество публичных сообщений · последние 30 дней</p></div><span class="count-chip">30 дней</span></div>
+        ${renderChatTimeline(data.timeline, "day")}
+      </section>
+      <section class="panel content-panel chat-chart-panel">
+        <div class="panel-head"><div><h2>Активность по часам</h2><p>Количество публичных сообщений · последние 24 часа</p></div><span class="count-chip">24 часа</span></div>
+        ${renderChatTimeline(data.hourly_timeline, "hour")}
+      </section>
+    </div>
     <div class="chat-ranking-grid">
       <section class="panel content-panel">
         <div class="panel-head"><div><h2>Самые активные авторы</h2><p>Игроки по количеству отправленных сообщений</p></div></div>
@@ -494,7 +509,6 @@ function renderChat(data) {
         { label: "Сообщение", render: row => `<span class="chat-message-text">${escapeHtml(row.message_text)}</span>` },
       ], recentRows, "Пока нет сохранённых сообщений.")}
     </section>
-    <p class="chat-storage-note">Хранилище сообщений: ${escapeHtml(storageLabel)}. При достижении лимита автоматически удаляются самые старые сообщения вместе с привязанными упоминаниями.</p>
   `;
 }
 
