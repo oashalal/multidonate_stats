@@ -30,6 +30,15 @@ def _env_float(name: str, default: float) -> float:
         raise ValueError(f"{name} должен быть числом, получено {raw!r}") from None
 
 
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name, "true" if default else "false").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} должен быть true/false")
+
+
 def _path(value: str) -> Path:
     p = Path(value).expanduser()
     return p if p.is_absolute() else (ROOT_DIR / p).resolve()
@@ -58,6 +67,10 @@ class Settings:
     snapshot_retention_days: int = _env_int("SNAPSHOT_RETENTION_DAYS", 30)
     # Если поток SSE молчит дольше этого времени (включая keep-alive), он переподключается.
     sse_idle_timeout_seconds: float = _env_float("SSE_IDLE_TIMEOUT_SECONDS", 300)
+    # Debug panel is hidden entirely unless DEBUG_PASSWORD is configured.
+    debug_password: str = field(default_factory=lambda: os.getenv("DEBUG_PASSWORD", "").strip(), repr=False)
+    debug_session_ttl_seconds: int = _env_int("DEBUG_SESSION_TTL_SECONDS", 28800)
+    debug_cookie_secure: bool = _env_bool("DEBUG_COOKIE_SECURE", False)
 
     def __post_init__(self) -> None:
         if self.enabled_modules is None:
@@ -76,6 +89,8 @@ class Settings:
             raise ValueError("SNAPSHOT_RETENTION_DAYS не должен быть отрицательным")
         if self.sse_idle_timeout_seconds < 30:
             raise ValueError("SSE_IDLE_TIMEOUT_SECONDS не должен быть меньше 30")
+        if self.debug_session_ttl_seconds < 60 or self.debug_session_ttl_seconds > 86400:
+            raise ValueError("DEBUG_SESSION_TTL_SECONDS должен быть от 60 до 86400")
 
     @property
     def core_db_path(self) -> Path:
