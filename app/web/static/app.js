@@ -371,10 +371,10 @@ function renderQuest(data) {
   const history = Array.isArray(data.history) ? data.history : [];
   const historyHtml = history.length ? `<section class="panel content-panel">
     <div class="panel-head"><div><h2>Изменения похода</h2><p>Сохраняются только новые состояния, без повторяющихся heartbeat-сообщений</p></div><span class="count-chip">${numberText(data.counts?.state_changes ?? history.length)}</span></div>
-    <div class="list-stack">${history.map(item => {
+    <div class="quest-history-list">${history.map(item => {
       const label = questRowTitle(item.row);
       const subtitle = [item.title, item.territory].filter(Boolean).join(" · ");
-      return `<div class="list-row"><div><strong>${escapeHtml(label || item.title || questKindLabel(item.event_type))}</strong><p>${escapeHtml(subtitle || questKindLabel(item.event_type))}</p></div><span class="muted">${escapeHtml(dateText(item.event_at || item.received_at))}</span></div>`;
+      return `<div class="quest-history-item"><div><strong>${escapeHtml(label || item.title || questKindLabel(item.event_type))}</strong><p>${escapeHtml(subtitle || questKindLabel(item.event_type))}</p></div><span class="muted">${escapeHtml(dateText(item.event_at || item.received_at))}</span></div>`;
     }).join("")}</div>
   </section>` : "";
   return `<section class="panel content-panel quest-card">
