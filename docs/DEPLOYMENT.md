@@ -7,14 +7,52 @@
 - Выпуск: откройте GitHub → Actions → **Promote main to prod** → **Run workflow**. Workflow делает обычный fast-forward push текущего `main` в `prod`; force-push не используется. Если `prod` содержит отдельные коммиты, продвижение остановится, пока историю не согласуют.
 
 ## Первичная установка
-1. На GitHub добавьте в Settings → Deploy keys отдельный SSH-ключ сервера с read-only доступом.
-2. Установите ОС-зависимости: `sudo apt install git python3 python3-venv python3-pip curl`.
-3. Клонируйте production-ветку:
+### 1. Создание Deploy Key
+
+Updater запускается systemd от `root`, поэтому приватный ключ для GitHub должен находиться в `/root/.ssh` (ключ пользователя `multidonate-stats` updater не увидит).
+
+На сервере:
 
 ```bash
+sudo install -d -m 700 /root/.ssh
+sudo ssh-keygen -t ed25519 -C "multidonate-stats-deploy" -f /root/.ssh/multidonate_stats_deploy -N ""
+sudo chmod 600 /root/.ssh/multidonate_stats_deploy
+sudo chmod 644 /root/.ssh/multidonate_stats_deploy.pub
+sudo cat /root/.ssh/multidonate_stats_deploy.pub
+```
+
+Скопируйте всю выведенную публичную строку, начинающуюся с `ssh-ed25519`. В GitHub откройте репозиторий **oashalal/multidonate_stats** → **Settings → Deploy keys → Add deploy key**. Укажите название, например `Production server (read-only)`, вставьте публичный ключ и оставьте **Allow write access выключенным**. Приватный файл `/root/.ssh/multidonate_stats_deploy` никуда не копируйте и никому не отправляйте.
+
+Настройте отдельный SSH-алиас для этого репозитория:
+
+```bash
+sudo tee /root/.ssh/config >/dev/null <<'EOF'
+Host github-multidonate-stats
+    HostName github.com
+    User git
+    IdentityFile /root/.ssh/multidonate_stats_deploy
+    IdentitiesOnly yes
+EOF
+sudo chmod 600 /root/.ssh/config
+```
+
+Проверьте подключение:
+
+```bash
+sudo ssh -T git@github-multidonate-stats
+sudo git ls-remote git@github-multidonate-stats:oashalal/multidonate_stats.git refs/heads/prod
+```
+
+При первом SSH-подключении подтвердите fingerprint GitHub, сверив его с официальной документацией GitHub. Команда `ssh -T` может завершиться кодом 1 — GitHub не предоставляет shell; важен текст об успешной аутентификации. Команда `git ls-remote` должна вывести hash ветки `prod`.
+
+### 2. Установка приложения
+
+```bash
+sudo apt install git python3 python3-venv python3-pip curl
 sudo useradd --system --home /opt/multidonate-stats --shell /usr/sbin/nologin multidonate-stats
 sudo install -d -o multidonate-stats -g multidonate-stats /opt/multidonate-stats
-sudo -u multidonate-stats git clone --branch prod --single-branch git@github.com:oashalal/multidonate_stats.git /opt/multidonate-stats
+sudo git clone --branch prod --single-branch git@github-multidonate-stats:oashalal/multidonate_stats.git /opt/multidonate-stats
+sudo chown -R multidonate-stats:multidonate-stats /opt/multidonate-stats
 cd /opt/multidonate-stats
 sudo -u multidonate-stats python3 -m venv .venv
 sudo -u multidonate-stats .venv/bin/pip install -r requirements.txt
