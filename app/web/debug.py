@@ -257,15 +257,25 @@ async def debug_logout(request: Request):
 async def debug_overview(request: Request):
     _require_session(request)
     registry = request.app.state.module_registry
+    core_db = request.app.state.core_db
     modules = []
     for module in registry.all():
         summary = await module.summary()
         db = getattr(module, "db", None)
         database = _database_info(db.path, db.db) if db and getattr(db, "_db", None) is not None else None
+        last_run = None
+        try:
+            row = core_db.db.execute(
+                "SELECT started_at, finished_at, status FROM collection_runs WHERE module=? ORDER BY id DESC LIMIT 1",
+                (module.module_id,),
+            ).fetchone()
+            last_run = dict(row) if row else None
+        except sqlite3.Error:
+            pass
         modules.append({**summary, "last_error": getattr(module, "last_error", None),
                         "last_run_duration_ms": getattr(module, "last_run_duration_ms", None),
-                        "interval_seconds": getattr(module, "interval_seconds", None), "database": database})
-    core_db = request.app.state.core_db
+                        "interval_seconds": getattr(module, "interval_seconds", None),
+                        "last_run": last_run, "database": database})
     started_at = getattr(request.app.state, "started_at", None)
     uptime_seconds = None
     if started_at:
