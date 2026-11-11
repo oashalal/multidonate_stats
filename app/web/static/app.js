@@ -3,7 +3,8 @@ const state = {
   modules: [], playersOffset: 0, playersTotal: 0, selectedLogin: null,
   selectedModule: null, search: "", playerTimer: null,
   // Счётчики запросов: ответ устаревшего запроса не должен перезаписать свежий экран.
-  seq: { players: 0, profile: 0, module: 0 },
+  seq: { players: 0, profile: 0, module: 0, auctionSearch: 0, auctionProfile: 0 },
+  auctionItemTimer: null,
 };
 
 const MODULE_LABELS = {
@@ -239,25 +240,7 @@ function friendlyModuleStatus(summary) {
 }
 
 function renderAuction(data) {
-  const lots = data.lots || [];
-  const items = data.items || [];
-  const counts = data.counts || {};
-  const html = `
-    <section class="panel content-panel">
-      <div class="panel-head"><div><h2>Сейчас продаётся</h2><p>Предметы, которые игроки выставили на аукцион</p></div><span class="count-chip">${numberText(counts.active_lots || 0)}</span></div>
-      ${table([
-        { label: "Предмет", render: r => `<strong>${escapeHtml(r.item_name || "Неизвестный предмет")}</strong>` },
-        { label: "Продавец", render: r => r.seller_login ? `<button class="text-link" data-player="${escapeHtml(r.seller_login)}">${escapeHtml(r.seller_name || r.seller_login)}</button>` : "—" },
-        { label: "Кол-во", render: r => numberText(r.quantity) },
-        { label: "Цена", render: r => `<strong>${numberText(r.price)}</strong>` },
-        { label: "Улучшение", render: r => r.enhancement == null ? "—" : `+${escapeHtml(r.enhancement)}` },
-      ], lots, "На аукционе пока нет объявлений.")}
-    </section>
-    <section class="panel content-panel">
-      <div class="panel-head"><div><h2>Каталог предметов</h2><p>Предметы, которые встречались в аукционе</p></div><span class="count-chip">${numberText(counts.catalog_items || items.length)}</span></div>
-      <div class="item-grid">${items.slice(0, 36).map(item => `<article class="item-card"><strong>${escapeHtml(item.name || item.item_id)}</strong><span>${escapeHtml(RARITY_LABELS[item.rarity] || item.rarity || "")}</span><small>${escapeHtml(SLOT_LABELS[item.slot] || item.slot || "")}</small></article>`).join("") || empty("Каталог пока пуст.")}</div>
-    </section>`;
-  return html;
+  return window.auctionItemStats.render(data);
 }
 
 function renderCity(data) {
@@ -424,6 +407,7 @@ async function loadModuleData(moduleId) {
     let html = friendlyModuleStatus(summary);
     html += renderModuleContent(moduleId, data);
     contentBox.innerHTML = html;
+    if (moduleId === "auction") window.auctionItemStats.bind(contentBox);
     contentBox.querySelectorAll("[data-player]").forEach(button => {
       button.addEventListener("click", () => {
         const login = button.dataset.player;
