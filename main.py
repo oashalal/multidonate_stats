@@ -4,9 +4,11 @@ import asyncio
 import importlib
 import logging
 import pkgutil
+import time
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -18,6 +20,8 @@ from app.core.module import ModuleContext
 from app.core.registry import ModuleRegistry
 import app.modules as modules_package
 from app.web.api import router as api_router
+from app.web.debug import router as debug_router
+from app.web.diagnostics import RequestMetrics
 
 log = logging.getLogger("main")
 
@@ -68,6 +72,7 @@ async def lifespan(app: FastAPI):
     app.state.core_db = core_db
     app.state.api_client = api
     app.state.module_registry = registry
+    app.state.started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     tasks: list[asyncio.Task] = []
     try:
@@ -106,9 +111,33 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.mount("/static", StaticFiles(directory=ROOT_DIR / "app" / "web" / "static"), name="static")
+app.state.request_metrics = RequestMetrics()
+
+
+@app.middleware("http")
+async def collect_request_metrics(request: Request, call_next):
+    path = request.url.path
+    if path == "/debug" or path.startswith("/api/debug/"):
+        return await call_next(request)
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        route = request.scope.get("route")
+        route_template = getattr(route, "path", None) or path
+        app.state.request_metrics.record(
+            request.method,
+            route_template,
+            status_code,
+            (time.perf_counter() - started) * 1000,
+        )
 
 
 app.include_router(api_router)
+app.include_router(debug_router)
 
 @app.get("/")
 async def index():
