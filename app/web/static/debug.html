@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Multidonate · Debug</title>
+  <link rel="stylesheet" href="/static/debug.css">
+  <script src="/static/debug.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <section id="locked" class="login-card">
+      <div class="eyebrow">PRIVATE OPERATIONS</div>
+      <h1>Панель диагностики</h1>
+      <p>Доступ ограничен паролем сервера.</p>
+      <form id="login-form"><label for="password">Пароль</label><input id="password" type="password" autocomplete="current-password" required maxlength="512"><button type="submit">Войти</button><div id="login-error" class="error" role="alert"></div></form>
+      <a class="back-link" href="/">← На сайт</a>
+    </section>
+    <section id="dashboard" hidden>
+      <header class="top"><div><div class="eyebrow">MULTIDONATE / INTERNAL</div><h1>Диагностика сервера</h1><p id="updated">Загрузка…</p></div><div class="top-actions"><button id="refresh" class="secondary">Обновить</button><button id="logout" class="secondary">Выйти</button><a class="back-link" href="/">На сайт</a></div></header>
+      <div id="load-error" class="error" role="alert"></div>
+      <section class="cards" id="server-cards"></section>
+      <nav class="tabs" aria-label="Разделы диагностики"><button class="tab active" data-tab="modules">Модули</button><button class="tab" data-tab="databases">Базы данных</button><button class="tab" data-tab="requests">Запросы</button><button class="tab" data-tab="logs">Логи</button></nav>
+      <section id="tab-modules" class="panel tab-panel"><div class="section-head"><h2>Работа модулей</h2><span>Состояние коллектора</span></div><div id="modules" class="module-grid"></div></section>
+      <section id="tab-databases" class="panel tab-panel" hidden><div class="section-head"><h2>Базы данных</h2><span>Размер файлов SQLite, включая WAL/SHM</span></div><div id="databases"></div></section>
+      <section id="tab-requests" class="panel tab-panel" hidden><div class="section-head"><h2>HTTP-запросы к сайту</h2><span>Счётчики текущего процесса; debug-запросы исключены</span></div><div id="request-summary" class="cards compact"></div><div id="request-routes"></div><h3>Последние запросы</h3><div id="request-recent"></div></section>
+      <section id="tab-logs" class="panel tab-panel" hidden><div class="section-head"><h2>Журналы</h2><span>Последние строки файлов приложения</span></div><div class="log-tools"><label>Строк на файл<select id="log-limit"><option>60</option><option selected>120</option><option>200</option><option>300</option></select></label><button id="logs-refresh" class="secondary">Обновить логи</button></div><div id="logs"></div></section>
+      <footer>Обновление автоматически каждые 10 секунд. Пароль и cookie сессии не выводятся в интерфейс.</footer>
+    </section>
+  </main>
+</body>
+</html>
