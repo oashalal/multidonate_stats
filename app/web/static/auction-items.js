@@ -111,9 +111,9 @@ function renderAuctionItemProfile(profile) {
 
   html += '<div class="metric-grid auction-current-metrics">';
   html += metric("Активных лотов", numberText(current.lot_count));
-  html += metric("Средняя цена", numberText(current.average_price));
-  html += metric("Минимальная цена", numberText(current.min_price));
-  html += metric("Максимальная цена", numberText(current.max_price));
+  html += metric("Средняя цена за штуку", numberText(current.average_price));
+  html += metric("Минимальная цена за штуку", numberText(current.min_price));
+  html += metric("Максимальная цена за штуку", numberText(current.max_price));
   html += metric("Единиц в лотах", numberText(current.total_quantity));
   html += metric("Точек истории", numberText(history.length));
   html += '</div>';
@@ -123,7 +123,7 @@ function renderAuctionItemProfile(profile) {
 
   html += '<div class="auction-charts"><div class="section-heading"><span class="section-icon">⌁</span><div><h3>История аукциона</h3><p>Изменение наблюдаемой средней цены и количества лотов</p></div></div>';
   if (history.length) {
-    html += auctionLineChart(history, "average_price", "Средняя цена выставленных лотов");
+    html += auctionLineChart(history, "average_price", "Средняя цена за штуку");
     html += auctionLineChart(history, "active_lots", "Количество активных лотов", " лотов");
   } else {
     html += empty("Исторические срезы пока не накоплены", "Графики начнут строиться после первого успешного сбора этой версии. Старые наблюдения не содержали временных агрегатов.");

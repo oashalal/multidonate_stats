@@ -164,6 +164,10 @@ class AuctionModule(BaseModule):
             if "reference_value" in ref_columns:
                 self.db.db.execute("UPDATE auction_reference_values SET value_numeric=reference_value")
         self._migrate_observation_sellers()
+        # Old item samples stored per-lot prices. Clear them so unit prices are
+        # never plotted on the same chart as values with the previous meaning.
+        if self.meta_migrate("auction_unit_price_history_schema", "1"):
+            self.db.db.execute("DELETE FROM auction_item_samples")
         self.db.db.commit()
         self.db.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
@@ -385,7 +389,13 @@ class AuctionModule(BaseModule):
             current = db.execute(
                 """SELECT COUNT(*) AS lot_count,
                           COALESCE(SUM(COALESCE(quantity, 1)), 0) AS total_quantity,
-                          AVG(price) AS average_price, MIN(price) AS min_price, MAX(price) AS max_price
+                          SUM(CASE WHEN price IS NOT NULL THEN CAST(price AS REAL) ELSE 0 END)
+                            / NULLIF(SUM(CASE WHEN price IS NOT NULL THEN COALESCE(NULLIF(quantity, 0), 1) ELSE 0 END), 0)
+                            AS average_price,
+                          MIN(CASE WHEN price IS NOT NULL
+                                   THEN CAST(price AS REAL) / COALESCE(NULLIF(quantity, 0), 1) END) AS min_price,
+                          MAX(CASE WHEN price IS NOT NULL
+                                   THEN CAST(price AS REAL) / COALESCE(NULLIF(quantity, 0), 1) END) AS max_price
                    FROM auction_lots_current WHERE item_id=? AND active=1""",
                 (item_id,),
             ).fetchone()
@@ -502,7 +512,13 @@ class AuctionModule(BaseModule):
         current_row = db.execute(
             """SELECT COUNT(*) AS lot_count,
                       COALESCE(SUM(COALESCE(quantity,1)),0) AS total_quantity,
-                      AVG(price) AS average_price,MIN(price) AS min_price,MAX(price) AS max_price
+                          SUM(CASE WHEN price IS NOT NULL THEN CAST(price AS REAL) ELSE 0 END)
+                            / NULLIF(SUM(CASE WHEN price IS NOT NULL THEN COALESCE(NULLIF(quantity, 0), 1) ELSE 0 END), 0)
+                            AS average_price,
+                          MIN(CASE WHEN price IS NOT NULL
+                                   THEN CAST(price AS REAL) / COALESCE(NULLIF(quantity, 0), 1) END) AS min_price,
+                          MAX(CASE WHEN price IS NOT NULL
+                                   THEN CAST(price AS REAL) / COALESCE(NULLIF(quantity, 0), 1) END) AS max_price
                FROM auction_lots_current WHERE item_id=? AND active=1""",
             (normalized_id,),
         ).fetchone()
