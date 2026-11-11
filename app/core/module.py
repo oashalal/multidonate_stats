@@ -153,8 +153,6 @@ class BaseModule(ABC):
             "description": self.description,
             "enabled": self.enabled,
             "last_success_at": self.last_success_at,
-            "last_run_duration_ms": self.last_run_duration_ms,
-            "last_error": self.last_error,
             "has_issue": bool(self.last_error),
         }
 
