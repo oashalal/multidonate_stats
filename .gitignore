@@ -9,3 +9,9 @@ logs/*
 !data/.gitkeep
 !data/modules/.gitkeep
 tools/samples/
+
+# SQLite sidecar files
+data/**/*.sqlite3-*
+data/**/*.db-*
+*.sqlite3-wal
+*.sqlite3-shm
