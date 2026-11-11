@@ -15,3 +15,9 @@ data/**/*.sqlite3-*
 data/**/*.db-*
 *.sqlite3-wal
 *.sqlite3-shm
+
+# Test and coverage output
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
