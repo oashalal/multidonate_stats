@@ -14,7 +14,7 @@ from app.core.utils import utc_now, valid_login
 
 
 ROOMS = ("city", "mine")
-PROFILE_LIMIT = 30
+PROFILE_LIMIT = 10
 MENTION_RE = re.compile(
     r"(?<!\S)@([a-z0-9_.-]{1,64})(?![a-z0-9_.-])",
     re.IGNORECASE,
@@ -224,12 +224,17 @@ class ChatModule(BaseModule):
                 self.log.warning("Публичная лента %s вернула %s", room, reason)
                 continue
 
-            messages = payload.get("chat")
-            if not isinstance(messages, list):
-                reason = "в ответе отсутствует список chat"
-                errors.append(f"{room}: {reason}")
-                self.log.warning("Некорректный ответ публичной ленты %s: %s", room, reason)
-                continue
+            # При отсутствии новых сообщений сервер может опустить поле chat
+            # целиком. Успешный ответ без этого поля трактуем как пустую дельту.
+            if "chat" not in payload:
+                messages = []
+            else:
+                messages = payload["chat"]
+                if not isinstance(messages, list):
+                    reason = "поле chat имеет неверный формат"
+                    errors.append(f"{room}: {reason}")
+                    self.log.warning("Некорректный ответ публичной ленты %s: %s", room, reason)
+                    continue
 
             completed_rooms += 1
             names: dict[str, str | None] = {}
@@ -372,7 +377,8 @@ class ChatModule(BaseModule):
         return removed
 
     async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
-        safe_limit = max(1, min(int(limit), 200))
+        # В рейтингах интерфейса показываем не более десяти игроков.
+        safe_limit = max(1, min(int(limit), 10))
         db = self.db.db
         now = datetime.now(timezone.utc)
         today = now.date()

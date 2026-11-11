@@ -167,6 +167,84 @@ class ChatModuleTests(unittest.TestCase):
         self.assertEqual(hourly[0]["messages"], 1)
         self.assertEqual(hourly[-1]["messages"], 1)
 
+    def test_successful_feed_without_chat_field_is_treated_as_empty_delta(self):
+        # When no new messages arrive, the game may omit the chat block entirely.
+        self.api.responses["city"].append({"ok": True, "c": 15})
+        self.api.responses["mine"].append({"ok": True, "c": 22})
+
+        asyncio.run(self.module.collect_once())
+
+        cursors = {
+            row["room"]: row["cursor"]
+            for row in self.module.db.db.execute("SELECT room, cursor FROM chat_cursors")
+        }
+        self.assertEqual(cursors, {"city": 15, "mine": 22})
+        self.assertEqual(
+            self.module.db.db.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0],
+            0,
+        )
+
+    def test_explicit_non_list_chat_field_is_still_rejected(self):
+        self.api.responses["city"].append({"ok": True, "chat": None, "c": 1})
+        self.api.responses["mine"].append({"ok": True, "chat": "not-a-list", "c": 1})
+
+        with self.assertRaisesRegex(GameApiError, "неверный формат"):
+            asyncio.run(self.module.collect_once())
+
+    def test_dashboard_rankings_are_capped_at_ten_players(self):
+        base_time = 1794268800000
+        messages = [
+            {
+                "id": f"rank-{index}",
+                "l": f"author{index:02d}",
+                "n": f"Author {index:02d}",
+                "t": f"hello @target{index:02d}",
+                "at": base_time + index * 60_000,
+            }
+            for index in range(12)
+        ]
+        self.feed("city", messages, cursor=100)
+        asyncio.run(self.module.collect_once())
+
+        dashboard = asyncio.run(self.module.normalized_view(200))
+
+        self.assertEqual(len(dashboard["top_senders"]), 10)
+        self.assertEqual(len(dashboard["top_pinged"]), 10)
+
+    def test_player_profile_returns_only_ten_latest_messages_and_pings(self):
+        base_time = 1794268800000
+        own_messages = [
+            {
+                "id": f"own-{index:02d}",
+                "l": "alpha",
+                "n": "Alpha",
+                "t": f"own message {index:02d}",
+                "at": base_time + index * 1000,
+            }
+            for index in range(12)
+        ]
+        incoming_pings = [
+            {
+                "id": f"ping-{index:02d}",
+                "l": f"sender{index:02d}",
+                "n": f"Sender {index:02d}",
+                "t": f"@alpha ping {index:02d}",
+                "at": base_time + (12 + index) * 1000,
+            }
+            for index in range(12)
+        ]
+        self.feed("city", own_messages + incoming_pings, cursor=100)
+        asyncio.run(self.module.collect_once())
+
+        profile = asyncio.run(self.module.player_profile("alpha"))
+
+        self.assertEqual(len(profile["messages"]), 10)
+        self.assertEqual(profile["messages"][0]["message_text"], "own message 11")
+        self.assertEqual(profile["messages"][-1]["message_text"], "own message 02")
+        self.assertEqual(len(profile["pings"]), 10)
+        self.assertEqual(profile["pings"][0]["message_text"], "@alpha ping 11")
+        self.assertEqual(profile["pings"][-1]["message_text"], "@alpha ping 02")
+
     def test_profile_and_dashboard_aggregate_messages_and_pings(self):
         self.feed("city", [
             {"id": 21, "l": "alpha", "n": "Alpha", "t": "hello @beta @unknown", "at": 1794268800000},
