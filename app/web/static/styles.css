@@ -183,3 +183,13 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
   .quest-status { align-items: flex-start; flex-wrap: wrap; }
   .quest-status .pill { margin-left: 56px; }
 }
+
+
+.quest-history-list { display: grid; gap: 0; }
+.quest-history-item { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 2px; border-top: 1px solid var(--line); }
+.quest-history-item strong { display: block; font-size: 12px; }
+.quest-history-item p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
+.quest-history-item > span { flex: 0 0 auto; color: var(--muted); font-size: 10px; }
+@media (max-width: 640px) {
+  .quest-history-item { align-items: flex-start; flex-direction: column; gap: 5px; }
+}
