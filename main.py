@@ -117,7 +117,7 @@ app.state.request_metrics = RequestMetrics()
 @app.middleware("http")
 async def collect_request_metrics(request: Request, call_next):
     path = request.url.path
-    if path == "/debug" or path.startswith("/api/debug/"):
+    if path == "/debug" or path.startswith("/api/debug/") or path in {"/static/debug.js", "/static/debug.css"}:
         return await call_next(request)
     started = time.perf_counter()
     status_code = 500
