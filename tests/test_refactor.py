@@ -337,6 +337,27 @@ class QuestStreamTests(Base):
         self.assertNotIn("cm", view["state"]["row"])
         self.assertEqual(view["counts"]["state_changes"], 1)
 
+    def test_quest_idle_and_unchanged_heartbeats_do_not_grow_history(self):
+        active = {
+            "on": True, "k": "travel", "t": "В пути", "ter": "Лес",
+            "n": 10, "at": 1794350378394, "dl": 2,
+            "travel": {"from": "A", "to": "B"},
+        }
+        same_state_new_clock = {**active, "at": 1794350380000, "dl": 1}
+        idle = {"on": False, "now": 1794350385000}
+        events = [
+            {"event": "q", "data": json.dumps(active)},
+            {"event": "q", "data": json.dumps(same_state_new_clock)},
+            {"event": "q", "data": json.dumps(idle)},
+            {"event": "q", "data": json.dumps(idle)},
+            {"event": "q", "data": json.dumps(idle)},
+        ]
+        _, view = self.run_quest([events])
+        self.assertFalse(view["state"]["active"])
+        self.assertEqual(view["counts"]["state_changes"], 1)
+        self.assertEqual(len(view["history"]), 1)
+        self.assertEqual(view["history"][0]["row"]["travel"], {"from": "A", "to": "B"})
+
 
 def make_client(handler, **settings_kwargs):
     cfg = Settings(game_lsid="secret-cookie", game_channel="chan", request_gap_seconds=0.2, **settings_kwargs)
