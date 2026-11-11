@@ -32,7 +32,7 @@ class ModuleRegistryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             context = ModuleContext(api=object(), core_db=object(), data_dir=Path(directory))
             registry = build_modules(context)
-            self.assertEqual(registry.ids(), ["arena", "auction", "city", "crafts", "mine", "quest"])
+            self.assertEqual(registry.ids(), ["arena", "auction", "chat", "city", "crafts", "mine", "quest"])
             self.assertTrue(all(module.ctx is context for module in registry.all()))
 
 

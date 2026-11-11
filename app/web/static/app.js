@@ -8,15 +8,15 @@ const state = {
 };
 
 const MODULE_LABELS = {
-  auction: "Аукцион", city: "Город", mine: "Шахта", quest: "Поход",
+  auction: "Аукцион", city: "Город", mine: "Шахта", quest: "Поход", chat: "Чаты",
   arena: "Арена", crafts: "Ремёсла",
 };
 const SOURCE_LABELS = {
-  auction: "Аукцион", city: "Город", mine: "Шахта", quest: "Поход",
+  auction: "Аукцион", city: "Город", mine: "Шахта", quest: "Поход", chat: "Чаты",
   arena: "Арена", crafts: "Ремёсла",
 };
-const MODULE_ORDER = ["auction", "mine", "city", "quest", "arena", "crafts"];
-const ICONS = { auction: "⚖", mine: "⛏", city: "🏘", quest: "🧭", arena: "🏟", crafts: "⚒" };
+const MODULE_ORDER = ["auction", "mine", "city", "quest", "chat", "arena", "crafts"];
+const ICONS = { auction: "⚖", mine: "⛏", city: "🏘", quest: "🧭", chat: "💬", arena: "🏟", crafts: "⚒" };
 const SECTION_LABELS = {
   top: "Основные товары", mid: "Дополнительные товары", case: "Снаряжение",
   shelf1: "Товары", shelf2: "Дополнительные товары", mats: "Материалы",
@@ -202,10 +202,38 @@ function renderMineProfile(section) {
   </section>`;
 }
 
+function renderChatProfile(section) {
+  if (!section?.available) return "";
+  const stats = section.stats || {};
+  const roomLabel = room => room === "mine" ? "Шахта" : "Город";
+  const messageCards = (section.messages || []).map(item => `
+    <article class="chat-profile-message">
+      <div class="chat-profile-message-meta"><span>${escapeHtml(roomLabel(item.room))}</span><time>${escapeHtml(dateText(item.sent_at || item.received_at))}</time></div>
+      <p>${escapeHtml(item.message_text)}</p>
+    </article>`).join("");
+  const pingCards = (section.pings || []).map(item => `
+    <article class="chat-profile-message">
+      <div class="chat-profile-message-meta"><span>${escapeHtml(item.sender_name || item.sender_login)} · ${escapeHtml(roomLabel(item.room))}</span><time>${escapeHtml(dateText(item.sent_at || item.received_at))}</time></div>
+      <p>${escapeHtml(item.message_text)}</p>
+    </article>`).join("");
+  return `<section class="profile-section chat-profile-section">
+    <div class="section-heading"><span class="section-icon">💬</span><div><h3>Публичные чаты</h3><p>Сообщения и упоминания в городском чате и чате шахты</p></div></div>
+    <div class="mini-metrics">
+      ${metric("Сообщений отправлено", numberText(stats.messages_sent ?? 0))}
+      ${metric("Получено упоминаний", numberText(stats.pings_received ?? 0))}
+      ${metric("Отправлено упоминаний", numberText(stats.pings_sent ?? 0))}
+    </div>
+    <div class="chat-profile-columns">
+      <section class="chat-profile-block"><h4>Последние сообщения</h4>${messageCards ? `<div class="chat-profile-list">${messageCards}</div>` : empty("Сообщений пока нет.")}</section>
+      <section class="chat-profile-block"><h4>Последние упоминания</h4>${pingCards ? `<div class="chat-profile-list">${pingCards}</div>` : empty("Игрока пока не упоминали.")}</section>
+    </div>
+  </section>`;
+}
+
 async function openPlayer(login) {
   state.selectedLogin = login;
   $("#players-list").querySelectorAll(".player-row").forEach(row => {
-    row.classList.toggle("selected", row.querySelector(".player-ident small")?.textContent === `@${login}`);
+    row.classList.toggle("selected", row.querySelector(".player-ident small")?.textContent === "@" + login);
   });
   const panel = $("#player-profile");
   const seq = ++state.seq.profile;
@@ -215,23 +243,49 @@ async function openPlayer(login) {
     if (seq !== state.seq.profile) return;
     const player = result.player || {};
     const moduleSections = result.modules || {};
-    const sourceTags = (player.sources || []).map(s => `<span class="tag">${escapeHtml(SOURCE_LABELS[s.source] || s.source)}</span>`).join("");
-    let html = `
+    const sourceTags = (player.sources || []).map(source =>
+      `<span class="tag">${escapeHtml(SOURCE_LABELS[source.source] || source.source)}</span>`
+    ).join("");
+    const overview = `
+      <div class="profile-overview">
+        <div class="profile-meta"><span>Впервые замечен: <b>${escapeHtml(dateText(player.first_seen_at))}</b></span><span>Последняя активность: <b>${escapeHtml(dateText(player.last_seen_at))}</b></span></div>
+        <div class="profile-sources">${sourceTags || `<span class="muted">Пока нет дополнительных данных.</span>`}</div>
+      </div>`;
+    const tabs = [{ id: "overview", label: "Обзор", content: overview }];
+    if (moduleSections.auction?.available) tabs.push({ id: "auction", label: "Аукцион", content: renderAuctionProfile(moduleSections.auction) });
+    if (moduleSections.mine?.available) tabs.push({ id: "mine", label: "Шахта", content: renderMineProfile(moduleSections.mine) });
+    if (moduleSections.chat?.available) tabs.push({ id: "chat", label: "Чаты", content: renderChatProfile(moduleSections.chat) });
+
+    panel.innerHTML = `
       <div class="profile-head">
         <span class="avatar avatar-large">${escapeHtml((player.display_name || login).slice(0, 1).toUpperCase())}</span>
         <div><div class="eyebrow">ПРОФИЛЬ ИГРОКА</div><h2>${escapeHtml(player.display_name || login)}</h2><p class="profile-login">@${escapeHtml(login)}</p></div>
       </div>
-      <div class="profile-meta"><span>Впервые замечен: <b>${escapeHtml(dateText(player.first_seen_at))}</b></span><span>Последняя активность: <b>${escapeHtml(dateText(player.last_seen_at))}</b></span></div>
-      <div class="profile-sources">${sourceTags || `<span class="muted">Пока нет дополнительных данных.</span>`}</div>`;
-    const sections = [renderAuctionProfile(moduleSections.auction), renderMineProfile(moduleSections.mine)].filter(Boolean).join("");
-    html += sections || `<div class="profile-empty">${empty("Пока мало данных", "Игрок уже найден, но подробные сведения появятся после следующих обновлений игровых разделов.")}</div>`;
-    panel.innerHTML = html;
+      <div class="profile-source-tabs" role="tablist" aria-label="Источники данных профиля">
+        ${tabs.map((tab, index) => `<button type="button" class="profile-source-tab ${index === 0 ? "active" : ""}" data-profile-tab="${tab.id}" role="tab" aria-selected="${index === 0}">${tab.label}</button>`).join("")}
+      </div>
+      <div class="profile-source-panels">
+        ${tabs.map((tab, index) => `<section class="profile-source-panel" data-profile-panel="${tab.id}" role="tabpanel"${index ? " hidden" : ""}>${tab.content}</section>`).join("")}
+      </div>`;
+
+    panel.querySelectorAll("[data-profile-tab]").forEach(button => {
+      button.addEventListener("click", () => {
+        const selected = button.dataset.profileTab;
+        panel.querySelectorAll("[data-profile-tab]").forEach(tab => {
+          const active = tab.dataset.profileTab === selected;
+          tab.classList.toggle("active", active);
+          tab.setAttribute("aria-selected", String(active));
+        });
+        panel.querySelectorAll("[data-profile-panel]").forEach(section => {
+          section.hidden = section.dataset.profilePanel !== selected;
+        });
+      });
+    });
   } catch (error) {
     if (seq !== state.seq.profile) return;
     panel.innerHTML = empty("Не удалось открыть профиль", "Попробуйте обновить страницу.");
   }
 }
-
 function friendlyModuleStatus(summary) {
   if (!summary?.enabled) return `<div class="notice">Новые данные этого раздела пока не поступают.</div>`;
   if (summary.has_issue) return `<div class="notice">Раздел временно не получил новые данные. Уже собранная статистика сохранена.</div>`;
@@ -367,6 +421,83 @@ function renderQuest(data) {
   </section>${historyHtml}`;
 }
 
+function renderChat(data) {
+  const counts = data.counts || {};
+  const points = Array.isArray(data.timeline) ? data.timeline : [];
+  const max = Math.max(1, ...points.map(point => Number(point.messages) || 0));
+  const width = 760, height = 230, left = 44, right = 14, top = 16, bottom = 32;
+  const coords = points.map((point, index) => ({
+    x: left + (points.length <= 1 ? 0 : index * (width - left - right) / (points.length - 1)),
+    y: top + (1 - (Number(point.messages) || 0) / max) * (height - top - bottom),
+    value: Number(point.messages) || 0,
+  }));
+  const polyline = coords.map(point => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ");
+  const grid = [0, 0.5, 1].map(fraction => {
+    const y = top + fraction * (height - top - bottom);
+    const value = Math.round(max * (1 - fraction));
+    return `<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" class="chat-chart-grid"/><text x="${left - 9}" y="${y + 4}" text-anchor="end" class="chat-chart-axis">${numberText(value)}</text>`;
+  }).join("");
+  const firstDate = points[0]?.date || "";
+  const lastDate = points[points.length - 1]?.date || "";
+  const chart = points.length ? `<div class="chat-chart-wrap">
+    <svg class="chat-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Количество публичных сообщений по дням за последние 30 дней">
+      ${grid}
+      <polyline class="chat-chart-line" points="${polyline}"/>
+      ${coords.filter((point, index) => point.value > 0 && (index === 0 || index === coords.length - 1 || point.value === max)).map(point => `<circle class="chat-chart-dot" cx="${point.x}" cy="${point.y}" r="3.5"/>`).join("")}
+      <text x="${left}" y="${height - 7}" class="chat-chart-axis">${escapeHtml(shortDate(firstDate))}</text>
+      <text x="${width - right}" y="${height - 7}" text-anchor="end" class="chat-chart-axis">${escapeHtml(shortDate(lastDate))}</text>
+    </svg>
+  </div>` : empty("Истории сообщений пока нет.");
+  const senderRows = data.top_senders || [];
+  const pingRows = data.top_pinged || [];
+  const recentRows = data.recent_messages || [];
+  const storage = data.storage || {};
+  const storageLabel = storage.limit_bytes
+    ? `${(Number(storage.size_bytes || 0) / 1048576).toFixed(1)} из ${(Number(storage.limit_bytes) / 1048576).toFixed(0)} MiB`
+    : "—";
+  return `
+    <section class="chat-hero-metrics metric-grid">
+      ${metric("Сообщений в хранилище", numberText(counts.messages ?? 0))}
+      ${metric("Авторов", numberText(counts.senders ?? 0))}
+      ${metric("Упоминаний", numberText(counts.mentions ?? 0))}
+    </section>
+    <section class="panel content-panel chat-chart-panel">
+      <div class="panel-head"><div><h2>Активность чатов</h2><p>Количество публичных сообщений по дням · последние 30 дней</p></div><span class="count-chip">30 дней</span></div>
+      ${chart}
+    </section>
+    <div class="chat-ranking-grid">
+      <section class="panel content-panel">
+        <div class="panel-head"><div><h2>Самые активные авторы</h2><p>Игроки по количеству отправленных сообщений</p></div></div>
+        ${table([
+          { label: "Игрок", render: row => `<button class="text-link" data-player="${escapeHtml(row.sender_login)}">${escapeHtml(row.display_name || row.sender_login)}</button>` },
+          { label: "Сообщений", render: row => numberText(row.message_count) },
+          { label: "Последнее", render: row => shortDate(row.last_message_at) },
+        ], senderRows, "Пока нет публичных сообщений.")}
+      </section>
+      <section class="panel content-panel">
+        <div class="panel-head"><div><h2>Кого чаще упоминают</h2><p>Уникальные упоминания по сообщениям</p></div></div>
+        ${table([
+          { label: "Игрок", render: row => row.known_player
+            ? `<button class="text-link" data-player="${escapeHtml(row.login)}">${escapeHtml(row.display_name || row.login)}</button>`
+            : escapeHtml("@" + row.login) },
+          { label: "Пингов", render: row => numberText(row.ping_count) },
+          { label: "Последний", render: row => shortDate(row.last_ping_at) },
+        ], pingRows, "Упоминаний пока нет.")}
+      </section>
+    </div>
+    <section class="panel content-panel">
+      <div class="panel-head"><div><h2>Последние сообщения</h2><p>Только публичные чаты города и шахты</p></div></div>
+      ${table([
+        { label: "Время", render: row => dateText(row.sent_at || row.received_at) },
+        { label: "Чат", render: row => row.room === "mine" ? "Шахта" : "Город" },
+        { label: "Игрок", render: row => `<button class="text-link" data-player="${escapeHtml(row.sender_login)}">${escapeHtml(row.display_name || row.sender_login)}</button>` },
+        { label: "Сообщение", render: row => `<span class="chat-message-text">${escapeHtml(row.message_text)}</span>` },
+      ], recentRows, "Пока нет сохранённых сообщений.")}
+    </section>
+    <p class="chat-storage-note">Хранилище сообщений: ${escapeHtml(storageLabel)}. При достижении лимита автоматически удаляются самые старые сообщения вместе с привязанными упоминаниями.</p>
+  `;
+}
+
 function renderGenericModule(moduleId, data) {
   if (moduleId === "arena") return `<section class="panel content-panel">${empty("Статистика арены пока недоступна", "Когда появятся общие результаты боёв, здесь будут показаны матчи и достижения игроков.")}</section>`;
   if (moduleId === "crafts") return `<section class="panel content-panel">${empty("Статистика ремёсел появится позже", "Здесь появятся общие сведения о создании предметов и мастерах.")}</section>`;
@@ -378,6 +509,7 @@ function renderModuleContent(moduleId, data) {
   if (moduleId === "city") return renderCity(data);
   if (moduleId === "mine") return renderMine(data);
   if (moduleId === "quest") return renderQuest(data);
+  if (moduleId === "chat") return renderChat(data);
   return renderGenericModule(moduleId, data);
 }
 

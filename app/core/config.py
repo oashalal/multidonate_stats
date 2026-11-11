@@ -62,6 +62,8 @@ class Settings:
     city_interval_seconds: int = _env_int("CITY_INTERVAL_SECONDS", 300)
     mine_interval_seconds: int = _env_int("MINE_INTERVAL_SECONDS", 180)
     arena_interval_seconds: int = _env_int("ARENA_INTERVAL_SECONDS", 300)
+    chat_interval_seconds: int = _env_int("CHAT_INTERVAL_SECONDS", 30)
+    chat_db_max_bytes: int = _env_int("CHAT_DB_MAX_BYTES", 134217728)
     mine_context: str = os.getenv("MINE_CONTEXT", "home").strip() or "home"
     # Сколько дней хранить «сырые» проекции в таблице snapshots (0 — не удалять).
     snapshot_retention_days: int = _env_int("SNAPSHOT_RETENTION_DAYS", 30)
@@ -74,7 +76,7 @@ class Settings:
 
     def __post_init__(self) -> None:
         if self.enabled_modules is None:
-            object.__setattr__(self, "enabled_modules", _csv(os.getenv("ENABLED_MODULES", "auction,city,mine,quest")))
+            object.__setattr__(self, "enabled_modules", _csv(os.getenv("ENABLED_MODULES", "auction,city,mine,quest,chat")))
         else:
             object.__setattr__(self, "enabled_modules", {name.strip().lower() for name in self.enabled_modules if name.strip()})
         if not self.game_origin.startswith("https://"):
@@ -87,6 +89,10 @@ class Settings:
             raise ValueError("MAX_CONCURRENT_REQUESTS должен быть >= 1")
         if self.snapshot_retention_days < 0:
             raise ValueError("SNAPSHOT_RETENTION_DAYS не должен быть отрицательным")
+        if self.chat_interval_seconds < 5:
+            raise ValueError("CHAT_INTERVAL_SECONDS должен быть >= 5")
+        if self.chat_db_max_bytes < 1024 * 1024 or self.chat_db_max_bytes > 1024 * 1024 * 1024:
+            raise ValueError("CHAT_DB_MAX_BYTES должен быть от 1 MiB до 1 GiB")
         if self.sse_idle_timeout_seconds < 30:
             raise ValueError("SSE_IDLE_TIMEOUT_SECONDS не должен быть меньше 30")
         if self.debug_session_ttl_seconds < 60 or self.debug_session_ttl_seconds > 86400:

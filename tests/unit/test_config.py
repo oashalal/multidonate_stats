@@ -22,6 +22,15 @@ class DebugSettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Settings(game_lsid="x", game_channel="c", debug_session_ttl_seconds=86401)
 
+    def test_chat_storage_and_polling_settings_are_validated(self):
+        with self.assertRaises(ValueError):
+            Settings(game_lsid="x", game_channel="c", chat_interval_seconds=4)
+        with self.assertRaises(ValueError):
+            Settings(game_lsid="x", game_channel="c", chat_db_max_bytes=1024)
+        config = Settings(game_lsid="x", game_channel="c", chat_interval_seconds=15, chat_db_max_bytes=2 * 1024 * 1024)
+        self.assertEqual(config.chat_interval_seconds, 15)
+        self.assertEqual(config.chat_db_max_bytes, 2 * 1024 * 1024)
+
     def test_boolean_environment_parser_accepts_explicit_values(self):
         self.assertTrue(_env_bool_from_value("yes"))
         self.assertFalse(_env_bool_from_value("off"))
