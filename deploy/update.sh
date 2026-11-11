@@ -17,12 +17,16 @@ rollback() {
  local code=$?; trap - ERR
  echo "Update failed; restoring ${OLD_COMMIT:0:12}" >&2
  git_cmd reset --hard "$OLD_COMMIT" || true
+ install -m 0644 "$APP_DIR/deploy/multidonate-stats.service" /etc/systemd/system/multidonate-stats.service || true
+ systemctl daemon-reload || true
  [[ ! -x "$APP_DIR/.venv/bin/pip" ]] || "$APP_DIR/.venv/bin/pip" install --disable-pip-version-check -q -r "$APP_DIR/requirements.txt" || true
  systemctl restart "$SERVICE" || true
  exit "$code"
 }
 trap rollback ERR
 git_cmd reset --hard "$NEW_COMMIT"
+install -m 0644 "$APP_DIR/deploy/multidonate-stats.service" /etc/systemd/system/multidonate-stats.service
+systemctl daemon-reload
 "$APP_DIR/.venv/bin/pip" install --disable-pip-version-check -q -r "$APP_DIR/requirements.txt"
 systemctl restart "$SERVICE"
 sleep 3
