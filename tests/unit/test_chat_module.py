@@ -5,12 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.database import CoreDatabase
 from app.core.module import ModuleContext
+from app.core.http_client import GameApiError
 from app.modules.chat.module import ChatModule
 from app.web.api import router as public_router
 
@@ -24,7 +26,10 @@ class FakeApi:
         self.calls.append(path)
         room = parse_qs(urlsplit(path).query).get("room", [""])[0]
         if self.responses[room]:
-            return self.responses[room].pop(0)
+            response = self.responses[room].pop(0)
+            if isinstance(response, BaseException):
+                raise response
+            return response
         return {"ok": True, "chat": [], "chatDel": [], "c": 0}
 
 
@@ -105,6 +110,62 @@ class ChatModuleTests(unittest.TestCase):
         self.assertTrue(any("?room=city&c=45" in path for path in self.api.calls))
         self.assertEqual(self.module.db.db.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0], 0)
         self.assertEqual(self.module.db.db.execute("SELECT COUNT(*) FROM chat_mentions").fetchone()[0], 0)
+
+    def test_single_room_failure_does_not_fail_other_public_room(self):
+        self.api.responses["city"].append(
+            GameApiError("/c/channel/api/chat/feed: HTTP 403; проверьте права доступа")
+        )
+        self.feed("mine", [
+            {"id": "mine-ok", "l": "alpha", "t": "message from mine", "at": 1794268800000}
+        ], cursor=2)
+
+        asyncio.run(self.module.collect_once())
+
+        rows = self.module.db.db.execute(
+            "SELECT room, message_id FROM chat_messages"
+        ).fetchall()
+        self.assertEqual([(row["room"], row["message_id"]) for row in rows], [("mine", "mine-ok")])
+        self.assertEqual(
+            self.module.db.db.execute("SELECT cursor FROM chat_cursors WHERE room='mine'").fetchone()[0],
+            2,
+        )
+
+    def test_cycle_error_contains_safe_causes_when_both_rooms_fail(self):
+        self.api.responses["city"].append(GameApiError("/api/chat/feed: HTTP 403"))
+        self.api.responses["mine"].append(GameApiError("/api/chat/feed: HTTP 429"))
+
+        with self.assertRaisesRegex(GameApiError, r"city:.*403.*mine:.*429"):
+            asyncio.run(self.module.collect_once())
+
+    def test_hourly_timeline_contains_24_utc_buckets(self):
+        now = datetime.now(timezone.utc)
+        current_hour = now.replace(minute=0, second=0, microsecond=0)
+        first_hour = current_hour - timedelta(hours=23)
+        rows = [
+            ("city", "hour-first", "alpha", "Alpha", "first", "general",
+             first_hour.isoformat(timespec="milliseconds"), now.isoformat(timespec="milliseconds")),
+            ("mine", "hour-last", "beta", "Beta", "last", "general",
+             current_hour.isoformat(timespec="milliseconds"), now.isoformat(timespec="milliseconds")),
+        ]
+        self.module.db.db.executemany(
+            """
+            INSERT INTO chat_messages(
+                room, message_id, sender_login, display_name, message_text,
+                message_kind, sent_at, received_at
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        self.module.db.db.commit()
+
+        dashboard = asyncio.run(self.module.normalized_view(20))
+        hourly = dashboard["hourly_timeline"]
+
+        self.assertEqual(len(hourly), 24)
+        self.assertEqual(hourly[0]["hour"], first_hour.isoformat(timespec="minutes"))
+        self.assertEqual(hourly[-1]["hour"], current_hour.isoformat(timespec="minutes"))
+        self.assertEqual(hourly[0]["messages"], 1)
+        self.assertEqual(hourly[-1]["messages"], 1)
 
     def test_profile_and_dashboard_aggregate_messages_and_pings(self):
         self.feed("city", [

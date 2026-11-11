@@ -9,6 +9,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.module import BaseModule, ModuleContext
+from app.core.http_client import GameApiError
 from app.core.utils import utc_now, valid_login
 
 
@@ -180,6 +181,7 @@ class ChatModule(BaseModule):
 
     async def collect_once(self) -> None:
         errors: list[str] = []
+        completed_rooms = 0
         for room in ROOMS:
             cursor_row = self.db.db.execute(
                 "SELECT cursor FROM chat_cursors WHERE room=?", (room,)
@@ -191,26 +193,45 @@ class ChatModule(BaseModule):
 
             try:
                 payload = await self.ctx.api.get_json(path)
+            except GameApiError as exc:
+                reason = str(exc)
+                errors.append(f"{room}: {reason}")
+                self.log.warning("Не удалось получить публичную ленту %s: %s", room, reason)
+                continue
             except Exception as exc:  # noqa: BLE001 - independent public room boundary
-                errors.append(type(exc).__name__)
-                self.log.warning("Не удалось получить публичную ленту %s: %s", room, type(exc).__name__)
+                reason = type(exc).__name__
+                errors.append(f"{room}: {reason}")
+                self.log.warning("Не удалось получить публичную ленту %s: %s", room, reason)
                 continue
 
             if not isinstance(payload, dict):
-                errors.append("InvalidFeed")
+                reason = "ответ не является объектом JSON"
+                errors.append(f"{room}: {reason}")
+                self.log.warning("Некорректный ответ публичной ленты %s: %s", room, reason)
                 continue
             if payload.get("ok") is False:
                 if payload.get("error") == "чат пока закрыт":
+                    # Закрытая комната — ожидаемое состояние, а не ошибка сбора.
+                    completed_rooms += 1
                     continue
-                errors.append("FeedUnavailable")
-                self.log.warning("Публичная лента %s временно недоступна", room)
+                raw_reason = payload.get("error")
+                reason = "ok=false"
+                if isinstance(raw_reason, str):
+                    candidate = raw_reason.strip()[:80]
+                    if candidate and re.fullmatch(r"[\wА-Яа-яЁё .-]{1,80}", candidate):
+                        reason = f"ok=false ({candidate})"
+                errors.append(f"{room}: {reason}")
+                self.log.warning("Публичная лента %s вернула %s", room, reason)
                 continue
 
             messages = payload.get("chat")
             if not isinstance(messages, list):
-                errors.append("InvalidFeed")
+                reason = "в ответе отсутствует список chat"
+                errors.append(f"{room}: {reason}")
+                self.log.warning("Некорректный ответ публичной ленты %s: %s", room, reason)
                 continue
 
+            completed_rooms += 1
             names: dict[str, str | None] = {}
             db = self.db.db
             now = utc_now()
@@ -279,8 +300,12 @@ class ChatModule(BaseModule):
                 await self.ctx.core_db.add_players(names, self.module_id)
             await self._enforce_db_limit()
 
-        if errors:
-            raise RuntimeError("Один или несколько публичных чатов временно недоступны")
+        # Частичный сбой одной комнаты не должен блокировать сбор второй.
+        # Модуль помечается ошибочным только если обе ленты не удалось прочитать.
+        if errors and completed_rooms == 0:
+            raise GameApiError(
+                "Не удалось получить ни одну публичную ленту чата (" + "; ".join(errors) + ")"
+            )
 
     def _database_bytes(self) -> int:
         total = 0
@@ -349,7 +374,8 @@ class ChatModule(BaseModule):
     async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
         safe_limit = max(1, min(int(limit), 200))
         db = self.db.db
-        today = datetime.now(timezone.utc).date()
+        now = datetime.now(timezone.utc)
+        today = now.date()
         start_day = today - timedelta(days=29)
         start_at = datetime.combine(start_day, datetime.min.time(), tzinfo=timezone.utc).isoformat(timespec="milliseconds")
         grouped = db.execute(
@@ -367,6 +393,32 @@ class ChatModule(BaseModule):
             {"date": (start_day + timedelta(days=offset)).isoformat(),
              "messages": by_day.get((start_day + timedelta(days=offset)).isoformat(), 0)}
             for offset in range(30)
+        ]
+
+        current_hour = now.replace(minute=0, second=0, microsecond=0)
+        first_hour = current_hour - timedelta(hours=23)
+        hourly_rows = db.execute(
+            """
+            SELECT substr(sent_at, 1, 13) AS hour, COUNT(*) AS messages
+            FROM chat_messages
+            WHERE sent_at >= ? AND sent_at <= ?
+            GROUP BY substr(sent_at, 1, 13)
+            ORDER BY hour
+            """,
+            (
+                first_hour.isoformat(timespec="milliseconds"),
+                now.isoformat(timespec="milliseconds"),
+            ),
+        ).fetchall()
+        by_hour = {row["hour"]: int(row["messages"]) for row in hourly_rows}
+        hourly_timeline = [
+            {
+                "hour": (first_hour + timedelta(hours=offset)).isoformat(timespec="minutes"),
+                "messages": by_hour.get(
+                    (first_hour + timedelta(hours=offset)).strftime("%Y-%m-%dT%H"), 0
+                ),
+            }
+            for offset in range(24)
         ]
 
         totals = db.execute(
@@ -443,6 +495,7 @@ class ChatModule(BaseModule):
                 "limit_bytes": self.max_db_bytes,
             },
             "timeline": timeline,
+            "hourly_timeline": hourly_timeline,
             "top_senders": top_senders,
             "top_pinged": top_pinged,
             "recent_messages": [dict(row) for row in recent],
