@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import asyncio
+import importlib
+import logging
+import pkgutil
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.core.config import ROOT_DIR, settings
+from app.core.database import CoreDatabase
+from app.core.http_client import GameApiClient
+from app.core.logging_config import configure_logging
+from app.core.module import ModuleContext
+from app.core.registry import ModuleRegistry
+import app.modules as modules_package
+from app.web.api import router as api_router
+
+log = logging.getLogger("main")
+
+
+def build_modules(ctx: ModuleContext) -> ModuleRegistry:
+    """Discover every app.modules.<package> that exports MODULE_CLASS."""
+    registry = ModuleRegistry()
+    for info in sorted(pkgutil.iter_modules(modules_package.__path__), key=lambda item: item.name):
+        if not info.ispkg or info.name.startswith("_"):
+            continue
+        package = importlib.import_module(f"{modules_package.__name__}.{info.name}")
+        module_class = getattr(package, "MODULE_CLASS", None)
+        if module_class is None:
+            log.warning("Пакет модуля %s пропущен: не экспортирует MODULE_CLASS", info.name)
+            continue
+        registry.register(module_class(ctx))
+    return registry
+
+
+def remove_legacy_account_database() -> None:
+    """Delete the account-specific database created by an earlier prototype.
+
+    It contains /api/me responses from one collector session and is not valid
+    shared-player statistics. SQLite sidecar files are removed as well.
+    """
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        legacy = settings.modules_dir / f"account.sqlite3{suffix}"
+        if legacy.exists():
+            try:
+                legacy.unlink()
+                log.warning("Удалён старый файл персональной статистики: %s", legacy.name)
+            except OSError as exc:
+                raise RuntimeError(f"Не удалось удалить старую персональную базу {legacy.name}: {exc}") from exc
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    configure_logging(settings.log_dir, settings.log_level)
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    settings.modules_dir.mkdir(parents=True, exist_ok=True)
+    remove_legacy_account_database()
+
+    core_db = CoreDatabase(settings.core_db_path)
+    await core_db.open()
+    api = GameApiClient(settings)
+    ctx = ModuleContext(api=api, core_db=core_db, data_dir=settings.modules_dir)
+    registry = build_modules(ctx)
+    app.state.core_db = core_db
+    app.state.api_client = api
+    app.state.module_registry = registry
+
+    tasks: list[asyncio.Task] = []
+    try:
+        for module in registry.all():
+            await module.initialize()
+            module.enabled = module.module_id in settings.enabled_modules
+            if module.enabled:
+                log.info("Модуль включён: %s", module.module_id)
+                tasks.append(asyncio.create_task(module.run_forever(), name=f"module:{module.module_id}"))
+            else:
+                log.info("Модуль выключен: %s", module.module_id)
+
+        unknown = settings.enabled_modules - set(registry.ids())
+        if unknown:
+            log.warning("ENABLED_MODULES содержит неизвестные модули: %s", ", ".join(sorted(unknown)))
+        log.info("Сборщик запущен для канала %s", settings.game_channel)
+
+        yield
+    finally:
+        # Reached on normal shutdown and when a module fails to initialise: never
+        # leave collector tasks or open SQLite files behind.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for module in registry.all():
+            await module.close()
+        await api.close()
+        await core_db.close()
+        log.info("Сборщик остановлен")
+
+
+app = FastAPI(
+    title="Multidonate Stats Collector",
+    version="0.3.0",
+    description="Общая read-only статистика Multidonate без профиля аккаунта сборщика.",
+    lifespan=lifespan,
+)
+app.mount("/static", StaticFiles(directory=ROOT_DIR / "app" / "web" / "static"), name="static")
+
+
+app.include_router(api_router)
+
+@app.get("/")
+async def index():
+    return FileResponse(ROOT_DIR / "app" / "web" / "static" / "index.html")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    # One process only: every worker would start its own set of collectors.
+    uvicorn.run("main:app", host=settings.web_host, port=settings.web_port, workers=1)

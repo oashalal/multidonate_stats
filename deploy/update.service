@@ -1,0 +1,10 @@
+[Unit]
+Description=Check and install Multidonate Stats production updates
+Wants=network-online.target
+After=network-online.target
+[Service]
+Type=oneshot
+Environment=APP_DIR=/opt/multidonate-stats
+Environment=DEPLOY_BRANCH=prod
+Environment=SERVICE_NAME=multidonate-stats
+ExecStart=/opt/multidonate-stats/deploy/update.sh

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+APP_DIR="${APP_DIR:-/opt/multidonate-stats}"
+BRANCH="${DEPLOY_BRANCH:-prod}"
+SERVICE="${SERVICE_NAME:-multidonate-stats}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8088/api/status}"
+exec 9>/run/lock/multidonate-stats-update.lock
+flock -n 9 || { echo "Update already running; skip."; exit 0; }
+git_cmd() { git -c "safe.directory=$APP_DIR" -C "$APP_DIR" "$@"; }
+[[ -d "$APP_DIR/.git" ]] || { echo "Repository not found: $APP_DIR" >&2; exit 1; }
+export GIT_TERMINAL_PROMPT=0
+git_cmd fetch --quiet --prune origin "$BRANCH"
+NEW_COMMIT="$(git_cmd rev-parse FETCH_HEAD)"
+OLD_COMMIT="$(git_cmd rev-parse HEAD)"
+[[ "$NEW_COMMIT" != "$OLD_COMMIT" ]] || { echo "Already up to date: ${OLD_COMMIT:0:12}"; exit 0; }
+rollback() {
+ local code=$?; trap - ERR
+ echo "Update failed; restoring ${OLD_COMMIT:0:12}" >&2
+ git_cmd reset --hard "$OLD_COMMIT" || true
+ [[ ! -x "$APP_DIR/.venv/bin/pip" ]] || "$APP_DIR/.venv/bin/pip" install --disable-pip-version-check -q -r "$APP_DIR/requirements.txt" || true
+ systemctl restart "$SERVICE" || true
+ exit "$code"
+}
+trap rollback ERR
+git_cmd reset --hard "$NEW_COMMIT"
+"$APP_DIR/.venv/bin/pip" install --disable-pip-version-check -q -r "$APP_DIR/requirements.txt"
+systemctl restart "$SERVICE"
+sleep 3
+systemctl is-active --quiet "$SERVICE"
+if command -v curl >/dev/null 2>&1; then curl --fail --silent --show-error --max-time 5 "$HEALTH_URL" >/dev/null; fi
+trap - ERR
+echo "Updated to ${NEW_COMMIT:0:12}"

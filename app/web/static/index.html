@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Multidonate · Статистика мира</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Multidonate — главная">
+      <span class="brand-mark">M</span>
+      <span class="brand-copy"><strong>Multidonate</strong><small>Статистика игрового мира</small></span>
+    </a>
+    <div class="top-status">
+      <span id="connection-dot" class="dot"></span>
+      <span id="status-text">Подключение…</span>
+      <button id="refresh" class="button secondary">Обновить</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="nav-caption">МИР ИГРЫ</div>
+      <button class="nav-item active" data-page="players"><span class="nav-icon">♙</span> Игроки <span id="players-total" class="nav-count">—</span></button>
+      <div class="nav-caption modules-caption">РАЗДЕЛЫ</div>
+      <div id="module-nav" class="module-nav"><div class="nav-loading">Загрузка разделов…</div></div>
+      <div class="sidebar-foot"><span class="dot good"></span><span>Только просмотр игровых данных</span></div>
+    </aside>
+
+    <main class="content">
+      <section id="page-players" class="page active">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow">ИГРОВОЕ СООБЩЕСТВО</div>
+            <h1>Игроки</h1>
+            <p>Профили собирают сведения из общих игровых разделов. Для всех игроков действуют одинаковые правила сбора.</p>
+          </div>
+        </div>
+        <div class="players-layout">
+          <section class="panel player-list-panel">
+            <div class="panel-head"><h2>Список игроков</h2><span id="player-count" class="muted">—</span></div>
+            <label class="search"><span>⌕</span><input id="player-search" type="search" placeholder="Найти игрока…" autocomplete="off"></label>
+            <div id="players-list" class="players-list"><div class="empty">Загружаем список игроков…</div></div>
+            <div class="list-footer"><button id="players-more" class="button secondary" hidden>Показать ещё</button></div>
+          </section>
+          <section class="panel profile-panel" id="player-profile">
+            <div class="empty large"><span class="empty-icon">♙</span><strong>Профиль игрока</strong><span>Выберите игрока в списке.</span></div>
+          </section>
+        </div>
+      </section>
+
+      <section id="page-module" class="page">
+        <div class="page-head module-page-head">
+          <div><div class="eyebrow">СТАТИСТИКА ИГРЫ</div><h1 id="module-title">Раздел</h1><p id="module-description">—</p></div>
+          <button id="module-reload" class="button secondary">Обновить данные</button>
+        </div>
+        <div id="module-summary" class="metric-grid"></div>
+        <div id="module-content" class="module-content"><div class="empty">Выберите раздел.</div></div>
+      </section>
+    </main>
+  </div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

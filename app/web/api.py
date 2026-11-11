@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, HTTPException, Query, Request
+
+from app.core.utils import valid_login
+
+router = APIRouter(prefix="/api")
+log = logging.getLogger("web.api")
+
+
+def _module_or_404(request: Request, module_id: str):
+    module = request.app.state.module_registry.get(module_id)
+    if not module:
+        raise HTTPException(404, "Неизвестный модуль")
+    return module
+
+
+def _login_or_404(login: str) -> str:
+    normalized = valid_login(login)
+    if not normalized:
+        raise HTTPException(404, "Игрок не найден")
+    return normalized
+
+
+@router.get("/status")
+async def status(request: Request):
+    """Liveness plus a coarse collector health summary (no session or player data)."""
+    modules = [await module.summary() for module in request.app.state.module_registry.all()]
+    enabled = [m for m in modules if m["enabled"]]
+    return {
+        "ok": True,
+        "modules": {
+            "total": len(modules),
+            "enabled": len(enabled),
+            "with_issues": sum(1 for m in enabled if m["has_issue"]),
+        },
+    }
+
+
+@router.get("/modules")
+async def modules(request: Request):
+    items = [await module.summary() for module in request.app.state.module_registry.all()]
+    return {"items": items}
+
+
+@router.get("/modules/{module_id}/view")
+async def module_view(request: Request, module_id: str):
+    return await _module_or_404(request, module_id).view_model()
+
+
+@router.get("/modules/{module_id}/normalized")
+async def module_normalized(request: Request, module_id: str, limit: int = Query(30, ge=1, le=200)):
+    return await _module_or_404(request, module_id).normalized_view(limit)
+
+
+@router.get("/modules/{module_id}/players/{login}")
+async def module_player(request: Request, module_id: str, login: str):
+    module = _module_or_404(request, module_id)
+    normalized = _login_or_404(login)
+    return {"module": module_id, "login": normalized, **(await module.player_profile(normalized))}
+
+
+@router.get("/players")
+async def players(
+    request: Request,
+    q: str = Query("", max_length=64),
+    limit: int = Query(100, ge=1, le=250),
+    offset: int = Query(0, ge=0),
+):
+    items, total = await request.app.state.core_db.list_players(q, limit, offset)
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/players/{login}")
+async def player_profile(request: Request, login: str):
+    normalized = _login_or_404(login)
+    player = await request.app.state.core_db.get_player(normalized)
+    if not player:
+        raise HTTPException(404, "Игрок пока не встречался ни в одном источнике")
+    sections = {}
+    for module in request.app.state.module_registry.all():
+        try:
+            sections[module.module_id] = await module.player_profile(normalized)
+        except Exception as exc:  # noqa: BLE001 - one broken section must not hide the rest
+            log.error("Профиль игрока: раздел %s недоступен (%s)", module.module_id, type(exc).__name__)
+            sections[module.module_id] = {"available": False, "error": True}
+    return {"player": player, "modules": sections}

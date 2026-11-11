@@ -1,0 +1,429 @@
+const $ = (selector, root = document) => root.querySelector(selector);
+const state = {
+  modules: [], playersOffset: 0, playersTotal: 0, selectedLogin: null,
+  selectedModule: null, search: "", playerTimer: null,
+  // Счётчики запросов: ответ устаревшего запроса не должен перезаписать свежий экран.
+  seq: { players: 0, profile: 0, module: 0 },
+};
+
+const MODULE_LABELS = {
+  auction: "Аукцион", city: "Город", mine: "Шахта", quest: "Поход",
+  arena: "Арена", crafts: "Ремёсла",
+};
+const SOURCE_LABELS = {
+  auction: "Аукцион", city: "Город", mine: "Шахта", quest: "Поход",
+  arena: "Арена", crafts: "Ремёсла",
+};
+const MODULE_ORDER = ["auction", "mine", "city", "quest", "arena", "crafts"];
+const ICONS = { auction: "⚖", mine: "⛏", city: "🏘", quest: "🧭", arena: "🏟", crafts: "⚒" };
+const SECTION_LABELS = {
+  top: "Основные товары", mid: "Дополнительные товары", case: "Снаряжение",
+  shelf1: "Товары", shelf2: "Дополнительные товары", mats: "Материалы",
+  amulets: "Амулеты", booths: "Лавки", potions: "Зелья", food: "Еда",
+};
+const ROLE_LABELS = {
+  legionary: "Легионер", archer: "Лучник", mage: "Маг", priest: "Жрец",
+  necromancer: "Некромант", paladin: "Паладин", rogue: "Разбойник",
+};
+const RARITY_LABELS = {
+  common: "Обычный", uncommon: "Необычный", rare: "Редкий", epic: "Эпический",
+  legendary: "Легендарный", mythic: "Мифический",
+};
+const SLOT_LABELS = {
+  weapon: "Оружие", shield: "Вторая рука", armor: "Броня", helmet: "Голова",
+  material: "Материал", consumable: "Расходник", potion: "Зелье", food: "Еда",
+};
+const STORE_LABELS = {
+  forge: "Кузница", tent: "Лавка", rows: "Еда и зелья",
+  forgeM: "Кузница магистра", tentM: "Лавка магистра", magic: "Магическая лавка",
+};
+const BIOME_LABELS = {
+  meadow: "Луга", mount: "Горы", ash: "Пепел", forest: "Лес", taiga: "Тайга",
+  ice: "Лёд", swamp: "Болото", blight: "Порча", coast: "Побережье",
+  desert: "Пустыня", ruin: "Руины",
+};
+const GEM_LABELS = {
+  topaz: "Топаз", emerald: "Изумруд", amber: "Янтарь", sapphire: "Сапфир",
+  ruby: "Рубин", malachite: "Малахит", morion: "Морион", aquamarine: "Аквамарин",
+  fire_opal: "Огненный опал", runestone: "Рунный камень",
+};
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[c]);
+}
+function numberText(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const n = Number(value);
+  return Number.isFinite(n) ? new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(n) : String(value);
+}
+function dateText(value) {
+  if (!value) return "—";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString("ru-RU", { dateStyle: "medium", timeStyle: "short" });
+}
+function shortDate(value) {
+  if (!value) return "—";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+}
+async function api(path) {
+  const response = await fetch(path, { headers: { Accept: "application/json" } });
+  if (!response.ok) {
+    throw new Error("Не удалось загрузить данные. Попробуйте обновить страницу.");
+  }
+  return response.json();
+}
+function empty(title, text = "") {
+  return `<div class="empty"><strong>${escapeHtml(title)}</strong>${text ? `<span>${escapeHtml(text)}</span>` : ""}</div>`;
+}
+function metric(label, value, note = "") {
+  return `<div class="metric"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong>${note ? `<small>${escapeHtml(note)}</small>` : ""}</div>`;
+}
+function table(headers, rows, emptyText = "Пока нет записей.") {
+  if (!rows?.length) return empty(emptyText);
+  return `<div class="table-wrap"><table class="data-table"><thead><tr>${headers.map(h => `<th>${escapeHtml(h.label)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${headers.map(h => `<td>${h.render ? h.render(row) : escapeHtml(row[h.key] ?? "—")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+function showPage(id) {
+  document.querySelectorAll(".page").forEach(el => el.classList.toggle("active", el.id === `page-${id}`));
+  document.querySelectorAll(".nav-item[data-page]").forEach(el => el.classList.toggle("active", el.dataset.page === id));
+  document.querySelectorAll(".nav-item[data-module]").forEach(el => el.classList.toggle("active", el.dataset.module === state.selectedModule && id === "module"));
+}
+function bindNavigation() {
+  $(".nav-item[data-page='players']").addEventListener("click", () => {
+    state.selectedModule = null;
+    showPage("players");
+  });
+}
+
+async function loadStatus() {
+  try {
+    const data = await api("/api/status");
+    const issues = data.modules?.with_issues || 0;
+    $("#connection-dot").className = issues ? "dot warn" : "dot good";
+    $("#status-text").textContent = issues ? "Часть разделов временно не обновляется" : "Сайт статистики работает";
+  } catch {
+    $("#connection-dot").className = "dot bad";
+    $("#status-text").textContent = "Нет соединения с сайтом статистики";
+  }
+}
+
+async function loadModules() {
+  try {
+    const response = await api("/api/modules");
+    state.modules = (response.items || []).sort((a, b) => {
+      const ai = MODULE_ORDER.indexOf(a.id), bi = MODULE_ORDER.indexOf(b.id);
+      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+    });
+    $("#module-nav").innerHTML = state.modules.map(module => `
+      <button class="nav-item ${module.enabled ? "" : "nav-disabled"}" data-module="${escapeHtml(module.id)}">
+        <span class="nav-icon">${ICONS[module.id] || "◈"}</span>${escapeHtml(MODULE_LABELS[module.id] || module.name)}
+        ${module.enabled ? "" : `<span class="nav-soon">скоро</span>`}
+      </button>`).join("");
+    $("#module-nav").querySelectorAll("[data-module]").forEach(button => {
+      button.addEventListener("click", () => openModule(button.dataset.module));
+    });
+    showPage(state.selectedModule ? "module" : "players");
+  } catch {
+    $("#module-nav").innerHTML = empty("Разделы пока недоступны.");
+  }
+}
+
+async function loadPlayers(reset = true) {
+  if (reset) state.playersOffset = 0;
+  const container = $("#players-list");
+  const seq = ++state.seq.players;
+  if (reset) container.innerHTML = `<div class="empty">Загрузка списка…</div>`;
+  try {
+    const q = encodeURIComponent(state.search);
+    const result = await api(`/api/players?q=${q}&limit=80&offset=${state.playersOffset}`);
+    if (seq !== state.seq.players) return;
+    state.playersTotal = result.total || 0;
+    $("#players-total").textContent = numberText(state.playersTotal);
+    $("#player-count").textContent = `${numberText(result.items.length)} из ${numberText(result.total)}`;
+    if (reset) container.innerHTML = "";
+    if (!result.items.length && reset) container.innerHTML = empty("Пока нет игроков", "Они появятся здесь, когда будут встречены в общих игровых данных.");
+    result.items.forEach(player => {
+      const button = document.createElement("button");
+      button.className = `player-row ${state.selectedLogin === player.login ? "selected" : ""}`;
+      const sources = (player.sources || []).map(source => SOURCE_LABELS[source] || source).slice(0, 3);
+      button.innerHTML = `
+        <span class="avatar">${escapeHtml((player.display_name || player.login).slice(0, 1).toUpperCase())}</span>
+        <span class="player-ident"><strong>${escapeHtml(player.display_name || player.login)}</strong><small>@${escapeHtml(player.login)}</small></span>
+        <span class="player-last">${escapeHtml(shortDate(player.last_seen_at))}</span>`;
+      button.title = sources.length ? `Замечен в разделах: ${sources.join(", ")}` : "Профиль игрока";
+      button.addEventListener("click", () => openPlayer(player.login));
+      container.appendChild(button);
+    });
+    state.playersOffset += result.items.length;
+    $("#players-more").hidden = state.playersOffset >= state.playersTotal || result.items.length === 0;
+  } catch (error) {
+    if (seq !== state.seq.players) return;
+    container.innerHTML = empty("Не удалось загрузить игроков", "Попробуйте обновить страницу.");
+  }
+}
+
+function renderAuctionProfile(section) {
+  if (!section?.available) return "";
+  const lots = section.lots || [];
+  return `<section class="profile-section">
+    <div class="section-heading"><span class="section-icon">⚖</span><div><h3>Аукцион</h3><p>Объявления, выставленные этим игроком</p></div></div>
+    <div class="mini-metrics">${metric("Активных лотов", numberText(section.stats?.active_lots ?? 0))}${metric("Всего известно", numberText(section.stats?.known_lots ?? 0))}</div>
+    ${table([
+      { label: "Предмет", render: r => escapeHtml(r.item_name || r.item_id || "—") },
+      { label: "Количество", render: r => numberText(r.quantity) },
+      { label: "Цена", render: r => numberText(r.price) },
+      { label: "Улучшение", render: r => r.enhancement == null ? "—" : `+${escapeHtml(r.enhancement)}` },
+      { label: "Статус", render: r => `<span class="pill ${r.active ? "pill-good" : ""}">${r.active ? "На аукционе" : "Завершён"}</span>` },
+    ], lots)}
+  </section>`;
+}
+function renderMineProfile(section) {
+  if (!section?.available) return "";
+  const p = section.profile || {};
+  const contributionRows = section.contributions || [];
+  const rankingRows = section.leaderboard || [];
+  return `<section class="profile-section">
+    <div class="section-heading"><span class="section-icon">⛏</span><div><h3>Шахта</h3><p>Публичные сведения и участие в общих этажах</p></div></div>
+    <div class="mini-metrics">${metric("Уровень персонажа", p.level == null ? "—" : numberText(p.level))}${metric("Ячеек с участием", numberText(section.stats?.known_mine_cells ?? 0))}${metric("Этажей", numberText(section.stats?.floors_seen ?? 0))}${metric("Уровень кирки", p.pickaxe_level == null ? "—" : numberText(p.pickaxe_level))}</div>
+    ${contributionRows.length ? table([
+      { label: "Этаж", render: r => r.floor_number == null ? "—" : `№ ${numberText(r.floor_number)}` },
+      { label: "Ячеек", render: r => numberText(r.cells) },
+      { label: "Последнее участие", render: r => dateText(r.last_seen_at) },
+    ], contributionRows) : empty("Пока нет истории участия", "Данные появятся после сбора общих сведений об этажах.")}
+    ${rankingRows.length ? `<h4 class="group-title">Результаты рейтинга</h4>${table([
+      { label: "Этаж", render: r => r.floor_number == null ? (r.board_kind === "history" ? "Прошлая" : "Текущая") : `№ ${numberText(r.floor_number)}` },
+      { label: "Место", render: r => numberText(r.best_place) },
+      { label: "Вклад", render: r => numberText(r.work_value) },
+      { label: "Обновлено", render: r => shortDate(r.last_seen_at) },
+    ], rankingRows)}` : ""}
+  </section>`;
+}
+
+async function openPlayer(login) {
+  state.selectedLogin = login;
+  $("#players-list").querySelectorAll(".player-row").forEach(row => {
+    row.classList.toggle("selected", row.querySelector(".player-ident small")?.textContent === `@${login}`);
+  });
+  const panel = $("#player-profile");
+  const seq = ++state.seq.profile;
+  panel.innerHTML = `<div class="empty">Загружаем профиль ${escapeHtml(login)}…</div>`;
+  try {
+    const result = await api(`/api/players/${encodeURIComponent(login)}`);
+    if (seq !== state.seq.profile) return;
+    const player = result.player || {};
+    const moduleSections = result.modules || {};
+    const sourceTags = (player.sources || []).map(s => `<span class="tag">${escapeHtml(SOURCE_LABELS[s.source] || s.source)}</span>`).join("");
+    let html = `
+      <div class="profile-head">
+        <span class="avatar avatar-large">${escapeHtml((player.display_name || login).slice(0, 1).toUpperCase())}</span>
+        <div><div class="eyebrow">ПРОФИЛЬ ИГРОКА</div><h2>${escapeHtml(player.display_name || login)}</h2><p class="profile-login">@${escapeHtml(login)}</p></div>
+      </div>
+      <div class="profile-meta"><span>Впервые замечен: <b>${escapeHtml(dateText(player.first_seen_at))}</b></span><span>Последняя активность: <b>${escapeHtml(dateText(player.last_seen_at))}</b></span></div>
+      <div class="profile-sources">${sourceTags || `<span class="muted">Пока нет дополнительных данных.</span>`}</div>`;
+    const sections = [renderAuctionProfile(moduleSections.auction), renderMineProfile(moduleSections.mine)].filter(Boolean).join("");
+    html += sections || `<div class="profile-empty">${empty("Пока мало данных", "Игрок уже найден, но подробные сведения появятся после следующих обновлений игровых разделов.")}</div>`;
+    panel.innerHTML = html;
+  } catch (error) {
+    if (seq !== state.seq.profile) return;
+    panel.innerHTML = empty("Не удалось открыть профиль", "Попробуйте обновить страницу.");
+  }
+}
+
+function friendlyModuleStatus(summary) {
+  if (!summary?.enabled) return `<div class="notice">Новые данные этого раздела пока не поступают.</div>`;
+  if (summary.has_issue) return `<div class="notice">Раздел временно не получил новые данные. Уже собранная статистика сохранена.</div>`;
+  if (!summary.last_success_at) return `<div class="notice">Ожидаем первые данные из игры.</div>`;
+  return `<div class="updated-at">Последнее обновление: ${escapeHtml(dateText(summary.last_success_at))}</div>`;
+}
+
+function renderAuction(data) {
+  const lots = data.lots || [];
+  const items = data.items || [];
+  const counts = data.counts || {};
+  const html = `
+    <section class="panel content-panel">
+      <div class="panel-head"><div><h2>Сейчас продаётся</h2><p>Предметы, которые игроки выставили на аукцион</p></div><span class="count-chip">${numberText(counts.active_lots || 0)}</span></div>
+      ${table([
+        { label: "Предмет", render: r => `<strong>${escapeHtml(r.item_name || "Неизвестный предмет")}</strong>` },
+        { label: "Продавец", render: r => r.seller_login ? `<button class="text-link" data-player="${escapeHtml(r.seller_login)}">${escapeHtml(r.seller_name || r.seller_login)}</button>` : "—" },
+        { label: "Кол-во", render: r => numberText(r.quantity) },
+        { label: "Цена", render: r => `<strong>${numberText(r.price)}</strong>` },
+        { label: "Улучшение", render: r => r.enhancement == null ? "—" : `+${escapeHtml(r.enhancement)}` },
+      ], lots, "На аукционе пока нет объявлений.")}
+    </section>
+    <section class="panel content-panel">
+      <div class="panel-head"><div><h2>Каталог предметов</h2><p>Предметы, которые встречались в аукционе</p></div><span class="count-chip">${numberText(counts.catalog_items || items.length)}</span></div>
+      <div class="item-grid">${items.slice(0, 36).map(item => `<article class="item-card"><strong>${escapeHtml(item.name || item.item_id)}</strong><span>${escapeHtml(RARITY_LABELS[item.rarity] || item.rarity || "")}</span><small>${escapeHtml(SLOT_LABELS[item.slot] || item.slot || "")}</small></article>`).join("") || empty("Каталог пока пуст.")}</div>
+    </section>`;
+  return html;
+}
+
+function renderCity(data) {
+  const stores = data.stores || [];
+  const items = data.items || [];
+  const sections = data.sections || [];
+  const grouped = new Map();
+  for (const item of items) {
+    const key = item.store_key || "other";
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(item);
+  }
+  let html = `<section class="store-grid">${stores.map(store => {
+    const title = store.title || store.place || STORE_LABELS[store.store_key] || store.store_key;
+    const count = sections.filter(s => s.store_key === store.store_key).reduce((n, s) => n + Number(s.item_count || 0), 0);
+    return `<article class="store-card"><span class="store-icon">🏪</span><div><strong>${escapeHtml(title)}</strong><small>${numberText(count)} позиций</small></div></article>`;
+  }).join("")}</section>`;
+  for (const store of stores) {
+    const rows = grouped.get(store.store_key) || [];
+    const title = store.title || store.place || STORE_LABELS[store.store_key] || store.store_key;
+    html += `<section class="panel content-panel"><div class="panel-head"><div><h2>${escapeHtml(title)}</h2><p>Ассортимент городской витрины</p></div><span class="count-chip">${numberText(rows.length)}</span></div>`;
+    const bySection = new Map();
+    rows.forEach(row => { const key = row.section || "items"; if (!bySection.has(key)) bySection.set(key, []); bySection.get(key).push(row); });
+    for (const [key, group] of bySection) {
+      html += `<h3 class="group-title">${escapeHtml(SECTION_LABELS[key] || "Товары")}</h3>`;
+      html += `<div class="city-items">${group.map(item => `<article class="city-item">
+        <div class="city-item-main"><strong>${escapeHtml(item.name || item.item_id)}</strong><small>${escapeHtml([RARITY_LABELS[item.rarity] || item.rarity, ROLE_LABELS[item.role] || item.role, item.stand_name].filter(Boolean).join(" · "))}</small></div>
+        <div class="city-price">${escapeHtml(item.price_text || numberText(item.price ?? item.coins))}</div>
+        ${item.description ? `<p>${escapeHtml(item.description)}</p>` : ""}
+      </article>`).join("")}</div>`;
+    }
+    html += `</section>`;
+  }
+  if (!stores.length) html += `<section class="panel content-panel">${empty("Городские витрины пока не загружены.")}</section>`;
+  return html;
+}
+
+function renderMine(data) {
+  const latest = data.global || {};
+  const floor = data.floor || {};
+  const players = data.players || [];
+  const contributors = data.current_floor_contributors || [];
+  const leaderboard = data.leaderboard || [];
+  const biomeKey = floor.biome || latest.biome;
+  const biome = BIOME_LABELS[biomeKey] || biomeKey || "—";
+  const danger = floor.danger ?? latest.danger;
+  const floorNumber = floor.floor_number ?? latest.floor_number;
+  let html = `<section class="mine-hero panel">
+    <div class="mine-hero-title"><span class="mine-emblem">⛏</span><div><div class="eyebrow">ОБЩАЯ АКТИВНОСТЬ</div><h2>${escapeHtml(latest.mine_name || "Шахта")}</h2><p>${escapeHtml(latest.district || "Общая статистика шахты")}</p></div></div>
+    <div class="mine-metrics">
+      ${metric("Игроков в шахте", latest.players_here == null ? "—" : numberText(latest.players_here))}
+      ${metric("Сейчас копают", latest.players_digging == null ? "—" : numberText(latest.players_digging))}
+      ${metric("Гуляют по шахте", latest.players_walking == null ? "—" : numberText(latest.players_walking))}
+    </div>
+  </section>`;
+  if (floor.floor_key || floorNumber != null) {
+    html += `<section class="panel content-panel"><div class="panel-head"><div><h2>Текущий этаж</h2><p>${escapeHtml(biome)}${danger != null ? ` · опасность ${escapeHtml(danger)}` : ""}</p></div><span class="count-chip">№ ${escapeHtml(floorNumber ?? "—")}</span></div>
+      <div class="floor-details"><span><small>Самоцвет</small><b>${escapeHtml(GEM_LABELS[floor.gem || latest.gem] || floor.gem || latest.gem || "—")}</b></span><span><small>Копают</small><b>${numberText(floor.workers ?? latest.floor_workers)}</b></span><span><small>Выкопано клеток</small><b>${numberText(floor.dug_cells)}</b></span></div></section>`;
+  }
+  html += `<section class="panel content-panel"><div class="panel-head"><div><h2>Лучшие копатели недели</h2><p>Общий рейтинг вклада в шахту</p></div></div>
+    ${table([
+      { label: "Место", render: r => numberText(r.place) },
+      { label: "Игрок", render: r => `<button class="text-link" data-player="${escapeHtml(r.login)}">${escapeHtml(r.login)}</button>` },
+      { label: "Вклад", render: r => numberText(r.work_value) },
+    ], leaderboard, "Рейтинг появится после первых обновлений шахты.")}
+  </section>`;
+  html += `<section class="panel content-panel"><div class="panel-head"><div><h2>Участники шахты</h2><p>Игроки, замеченные в общих данных шахты</p></div><span class="count-chip">${numberText(data.counts?.players_known ?? players.length)}</span></div>
+    ${table([
+      { label: "Игрок", render: r => `<button class="text-link" data-player="${escapeHtml(r.login)}">${escapeHtml(r.display_name || r.login)}</button>` },
+      { label: "Уровень", render: r => numberText(r.level) },
+      { label: "Кирка", render: r => numberText(r.pickaxe_level) },
+      { label: "Последнее участие", render: r => shortDate(r.last_seen_at) },
+    ], players, "Пока нет карточек участников. Игроки появятся после сбора общего рейтинга или публичных карточек.")}
+  </section>`;
+  html += `<section class="panel content-panel"><div class="panel-head"><div><h2>Вклад в текущий этаж</h2><p>Сколько клеток отмечено за каждым участником</p></div></div>
+    ${table([
+      { label: "Игрок", render: r => `<button class="text-link" data-player="${escapeHtml(r.login)}">${escapeHtml(r.login)}</button>` },
+      { label: "Клеток", render: r => numberText(r.cells) },
+      { label: "Последнее участие", render: r => shortDate(r.last_seen_at) },
+    ], contributors, "Пока нет данных о вкладе в текущий этаж.")}
+  </section>`;
+  return html;
+}
+
+function renderQuest(data) {
+  const s = data.state;
+  if (!s) return `<section class="panel content-panel">${empty("Состояние похода пока неизвестно", "Данные появятся при получении следующего события похода.")}</section>`;
+  return `<section class="panel content-panel quest-card">
+    <div class="quest-status"><span class="quest-symbol">🧭</span><div><h2>${s.active ? "Поход активен" : "Поход сейчас не активен"}</h2><p>Состояние обновлено: ${escapeHtml(dateText(s.updated_at))}</p></div><span class="pill ${s.active ? "pill-good" : ""}">${s.active ? "Идёт" : "Завершён"}</span></div>
+    ${s.late_count ? `<div class="mini-metrics">${metric("Ожидают следующего этапа", numberText(s.late_count))}</div>` : ""}
+  </section>`;
+}
+
+function renderGenericModule(moduleId, data) {
+  if (moduleId === "arena") return `<section class="panel content-panel">${empty("Статистика арены пока недоступна", "Когда появятся общие результаты боёв, здесь будут показаны матчи и достижения игроков.")}</section>`;
+  if (moduleId === "crafts") return `<section class="panel content-panel">${empty("Статистика ремёсел появится позже", "Здесь появятся общие сведения о создании предметов и мастерах.")}</section>`;
+  return `<section class="panel content-panel">${empty("Данные появятся позже.")}</section>`;
+}
+
+function renderModuleContent(moduleId, data) {
+  if (moduleId === "auction") return renderAuction(data);
+  if (moduleId === "city") return renderCity(data);
+  if (moduleId === "mine") return renderMine(data);
+  if (moduleId === "quest") return renderQuest(data);
+  return renderGenericModule(moduleId, data);
+}
+
+async function openModule(moduleId) {
+  state.selectedModule = moduleId;
+  showPage("module");
+  const module = state.modules.find(x => x.id === moduleId);
+  $("#module-title").textContent = MODULE_LABELS[moduleId] || module?.name || moduleId;
+  $("#module-description").textContent = module?.description || "Статистика игрового раздела.";
+  await loadModuleData(moduleId);
+}
+
+async function loadModuleData(moduleId) {
+  const summaryBox = $("#module-summary");
+  const contentBox = $("#module-content");
+  const seq = ++state.seq.module;
+  summaryBox.innerHTML = "";
+  contentBox.innerHTML = `<div class="empty">Обновляем данные…</div>`;
+  try {
+    const [view, data] = await Promise.all([
+      api(`/api/modules/${encodeURIComponent(moduleId)}/view`),
+      api(`/api/modules/${encodeURIComponent(moduleId)}/normalized?limit=100`),
+    ]);
+    if (seq !== state.seq.module) return;
+    const summary = view.summary || {};
+    summaryBox.innerHTML = "";
+    let html = friendlyModuleStatus(summary);
+    html += renderModuleContent(moduleId, data);
+    contentBox.innerHTML = html;
+    contentBox.querySelectorAll("[data-player]").forEach(button => {
+      button.addEventListener("click", () => {
+        const login = button.dataset.player;
+        showPage("players");
+        loadPlayers().then(() => openPlayer(login));
+      });
+    });
+  } catch (error) {
+    if (seq !== state.seq.module) return;
+    contentBox.innerHTML = empty("Не удалось загрузить раздел", "Попробуйте обновить страницу.");
+  }
+}
+
+function bindControls() {
+  $("#refresh").addEventListener("click", async () => {
+    await Promise.all([loadStatus(), loadModules(), loadPlayers()]);
+    if (state.selectedLogin) await openPlayer(state.selectedLogin);
+    if (state.selectedModule) await loadModuleData(state.selectedModule);
+  });
+  $("#module-reload").addEventListener("click", () => state.selectedModule && loadModuleData(state.selectedModule));
+  $("#players-more").addEventListener("click", () => loadPlayers(false));
+  $("#player-search").addEventListener("input", event => {
+    state.search = event.target.value;
+    clearTimeout(state.playerTimer);
+    state.playerTimer = setTimeout(() => loadPlayers(true), 220);
+  });
+}
+
+async function init() {
+  bindNavigation();
+  bindControls();
+  await loadStatus();
+  await loadModules();
+  await loadPlayers();
+}
+init();

@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.py[cod]
+.venv/
+data/**/*.sqlite3
+data/**/*.db
+logs/*
+!logs/.gitkeep
+!data/.gitkeep
+!data/modules/.gitkeep
+tools/samples/

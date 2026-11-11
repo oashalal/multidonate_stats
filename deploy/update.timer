@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodically check Multidonate Stats production branch
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+Persistent=true
+Unit=multidonate-stats-update.service
+[Install]
+WantedBy=timers.target

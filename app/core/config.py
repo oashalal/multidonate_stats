@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(ROOT_DIR / ".env")
+
+
+def _csv(value: str) -> set[str]:
+    return {part.strip().lower() for part in value.split(",") if part.strip()}
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name, str(default)).strip()
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"{name} должен быть целым числом, получено {raw!r}") from None
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name, str(default)).strip()
+    try:
+        return float(raw)
+    except ValueError:
+        raise ValueError(f"{name} должен быть числом, получено {raw!r}") from None
+
+
+def _path(value: str) -> Path:
+    p = Path(value).expanduser()
+    return p if p.is_absolute() else (ROOT_DIR / p).resolve()
+
+
+@dataclass(frozen=True)
+class Settings:
+    game_origin: str = os.getenv("GAME_ORIGIN", "https://play.multidonate.ru").rstrip("/")
+    game_channel: str = os.getenv("GAME_CHANNEL", "").strip().lower()
+    game_lsid: str = field(default_factory=lambda: os.getenv("GAME_LSID", "").strip(), repr=False)
+    enabled_modules: set[str] | None = None
+    request_gap_seconds: float = _env_float("REQUEST_GAP_SECONDS", 1.25)
+    http_timeout_seconds: float = _env_float("HTTP_TIMEOUT_SECONDS", 20)
+    max_concurrent_requests: int = _env_int("MAX_CONCURRENT_REQUESTS", 1)
+    web_host: str = os.getenv("WEB_HOST", "127.0.0.1")
+    web_port: int = _env_int("WEB_PORT", 8088)
+    data_dir: Path = _path(os.getenv("DATA_DIR", "./data"))
+    log_dir: Path = _path(os.getenv("LOG_DIR", "./logs"))
+    log_level: str = os.getenv("LOG_LEVEL", "INFO").upper()
+    auction_interval_seconds: int = _env_int("AUCTION_INTERVAL_SECONDS", 120)
+    city_interval_seconds: int = _env_int("CITY_INTERVAL_SECONDS", 300)
+    mine_interval_seconds: int = _env_int("MINE_INTERVAL_SECONDS", 180)
+    arena_interval_seconds: int = _env_int("ARENA_INTERVAL_SECONDS", 300)
+    mine_context: str = os.getenv("MINE_CONTEXT", "home").strip() or "home"
+    # Сколько дней хранить «сырые» проекции в таблице snapshots (0 — не удалять).
+    snapshot_retention_days: int = _env_int("SNAPSHOT_RETENTION_DAYS", 30)
+    # Если поток SSE молчит дольше этого времени (включая keep-alive), он переподключается.
+    sse_idle_timeout_seconds: float = _env_float("SSE_IDLE_TIMEOUT_SECONDS", 300)
+
+    def __post_init__(self) -> None:
+        if self.enabled_modules is None:
+            object.__setattr__(self, "enabled_modules", _csv(os.getenv("ENABLED_MODULES", "auction,city,mine,quest")))
+        else:
+            object.__setattr__(self, "enabled_modules", {name.strip().lower() for name in self.enabled_modules if name.strip()})
+        if not self.game_origin.startswith("https://"):
+            raise ValueError("GAME_ORIGIN должен использовать HTTPS")
+        if self.game_channel and not all(c.isalnum() or c in "_-" for c in self.game_channel):
+            raise ValueError("GAME_CHANNEL содержит недопустимые символы")
+        if self.request_gap_seconds < 0.2:
+            raise ValueError("REQUEST_GAP_SECONDS не должен быть меньше 0.2")
+        if self.max_concurrent_requests < 1:
+            raise ValueError("MAX_CONCURRENT_REQUESTS должен быть >= 1")
+        if self.snapshot_retention_days < 0:
+            raise ValueError("SNAPSHOT_RETENTION_DAYS не должен быть отрицательным")
+        if self.sse_idle_timeout_seconds < 30:
+            raise ValueError("SSE_IDLE_TIMEOUT_SECONDS не должен быть меньше 30")
+
+    @property
+    def core_db_path(self) -> Path:
+        return self.data_dir / "core.sqlite3"
+
+    @property
+    def modules_dir(self) -> Path:
+        return self.data_dir / "modules"
+
+
+settings = Settings()
