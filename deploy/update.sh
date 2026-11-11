@@ -12,7 +12,13 @@ export GIT_TERMINAL_PROMPT=0
 git_cmd fetch --quiet --prune origin "$BRANCH"
 NEW_COMMIT="$(git_cmd rev-parse FETCH_HEAD)"
 OLD_COMMIT="$(git_cmd rev-parse HEAD)"
-[[ "$NEW_COMMIT" != "$OLD_COMMIT" ]] || { echo "Already up to date: ${OLD_COMMIT:0:12}"; exit 0; }
+if [[ "$NEW_COMMIT" != "$OLD_COMMIT" ]]; then
+ git_cmd reset --hard "$NEW_COMMIT"
+fi
+# Keep the installed systemd unit synchronized even when application code is already current.
+install -m 0644 "$APP_DIR/deploy/multidonate-stats.service" /etc/systemd/system/multidonate-stats.service
+systemctl daemon-reload
+[[ "$NEW_COMMIT" != "$OLD_COMMIT" ]] || { echo "Already up to date: ${OLD_COMMIT:0:12} (systemd unit synchronized)"; exit 0; }
 rollback() {
  local code=$?; trap - ERR
  echo "Update failed; restoring ${OLD_COMMIT:0:12}" >&2
@@ -24,9 +30,6 @@ rollback() {
  exit "$code"
 }
 trap rollback ERR
-git_cmd reset --hard "$NEW_COMMIT"
-install -m 0644 "$APP_DIR/deploy/multidonate-stats.service" /etc/systemd/system/multidonate-stats.service
-systemctl daemon-reload
 "$APP_DIR/.venv/bin/pip" install --disable-pip-version-check -q -r "$APP_DIR/requirements.txt"
 systemctl restart "$SERVICE"
 sleep 3
