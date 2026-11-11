@@ -15,6 +15,21 @@ def _ulower(value: Any) -> Any:
     return value.lower() if isinstance(value, str) else value
 
 
+def _player_sort_key(value: Any) -> str:
+    """Return a stable case-insensitive alphabetical key (including Russian Ё)."""
+    normalized = str(value or "").strip().casefold()
+    result: list[str] = []
+    for char in normalized:
+        if char == "ё":
+            result.append("ж")
+        elif "ж" <= char <= "я":
+            # Insert Ё between Е and Ж by shifting the remaining Russian letters.
+            result.append(chr(ord(char) + 1))
+        else:
+            result.append(char)
+    return "".join(result)
+
+
 class ModuleDatabase:
     """One SQLite file per module, with a common raw-observation schema."""
 
@@ -153,6 +168,7 @@ class CoreDatabase:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.create_function("ulower", 1, _ulower, deterministic=True)
+        self._db.create_function("player_sort_key", 1, _player_sort_key, deterministic=True)
         self._db.executescript(
             """
             CREATE TABLE IF NOT EXISTS players (
@@ -266,7 +282,9 @@ class CoreDatabase:
                       (SELECT COUNT(*) FROM player_sources s WHERE s.login=p.login) AS source_count,
                       (SELECT GROUP_CONCAT(source, ',') FROM player_sources s WHERE s.login=p.login) AS sources
                FROM players p WHERE {where}
-               ORDER BY p.last_seen_at DESC, p.login COLLATE NOCASE LIMIT ? OFFSET ?""",
+               ORDER BY player_sort_key(COALESCE(NULLIF(TRIM(p.display_name), ''), p.login)),
+                        player_sort_key(p.login), p.login COLLATE BINARY
+               LIMIT ? OFFSET ?""",
             (query, query, max(1, min(limit, 250)), max(0, offset)),
         )
         rows = [dict(r) for r in cur.fetchall()]
