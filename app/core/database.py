@@ -4,6 +4,7 @@ import json
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 from typing import Any
 
 import sqlite3
@@ -11,7 +12,7 @@ import time
 
 from .performance import CollectorPerformanceMetrics
 
-from .utils import json_dumps, like_escape, payload_hash, utc_now, valid_login
+from .utils import activity_windows, json_dumps, like_escape, payload_hash, utc_now, valid_login
 
 
 def _ulower(value: Any) -> Any:
@@ -378,6 +379,142 @@ class CoreDatabase:
             "sessions_count": sessions,
             "estimated_playtime_minutes": int(estimated_seconds // 60) if interactions else None,
             "estimate_basis": "public_interactions_only",
+        }
+
+    async def get_activity_overview(
+        self,
+        limit: int = 20,
+        timezone_name: str = "UTC",
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Aggregate public player-activity signals without reading module databases."""
+        safe_limit = max(1, min(int(limit), 50))
+        zone = ZoneInfo(timezone_name)
+        reference = now or datetime.now(timezone.utc)
+        if reference.tzinfo is None:
+            raise ValueError("now must be timezone-aware")
+        now_local = reference.astimezone(zone)
+        now_utc = now_local.astimezone(timezone.utc)
+        daily_buckets, hourly_buckets = activity_windows(now_local)
+
+        def timestamp(value: datetime) -> str:
+            return value.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+
+        def aggregate(start: datetime, end: datetime) -> dict[str, int]:
+            row = self.db.execute(
+                """
+                SELECT COUNT(DISTINCT login) AS active_players,
+                       COUNT(DISTINCT login || '|' || bucket_start) AS active_windows,
+                       COALESCE(SUM(CASE WHEN kind='interaction' THEN seen_count ELSE 0 END), 0)
+                           AS public_interactions,
+                       COALESCE(SUM(CASE WHEN kind='observation' THEN 1 ELSE 0 END), 0)
+                           AS observation_buckets,
+                       COUNT(DISTINCT source) AS source_count
+                FROM player_activity
+                WHERE first_seen_at >= ? AND first_seen_at < ?
+                """,
+                (timestamp(start), timestamp(end)),
+            ).fetchone()
+            return {key: int(row[key] or 0) for key in (
+                "active_players", "active_windows", "public_interactions",
+                "observation_buckets", "source_count",
+            )}
+
+        def timeline(buckets: list[tuple[str, datetime, datetime]]) -> list[dict[str, Any]]:
+            if not buckets:
+                return []
+            query = " UNION ALL ".join(
+                """
+                SELECT ? AS label,
+                       COUNT(DISTINCT login) AS active_players,
+                       COUNT(DISTINCT login || '|' || bucket_start) AS active_windows,
+                       COALESCE(SUM(CASE WHEN kind='interaction' THEN seen_count ELSE 0 END), 0)
+                           AS public_interactions,
+                       COALESCE(SUM(CASE WHEN kind='observation' THEN 1 ELSE 0 END), 0)
+                           AS observation_buckets
+                FROM player_activity
+                WHERE first_seen_at >= ? AND first_seen_at < ?
+                """.strip()
+                for _ in buckets
+            )
+            params: list[str] = []
+            for label, start, end in buckets:
+                params.extend((label, timestamp(start), timestamp(end)))
+            rows = self.db.execute(query, params).fetchall()
+            return [
+                {
+                    ("hour" if len(label) > 10 else "date"): label,
+                    "active_players": int(row["active_players"] or 0),
+                    "active_windows": int(row["active_windows"] or 0),
+                    "public_interactions": int(row["public_interactions"] or 0),
+                    "observation_buckets": int(row["observation_buckets"] or 0),
+                }
+                for row in rows
+                for label in (str(row["label"]),)
+            ]
+
+        def ranking(start: datetime, end: datetime) -> list[dict[str, Any]]:
+            rows = self.db.execute(
+                """
+                SELECT activity.login,
+                       COALESCE(NULLIF(MAX(players.display_name), ''), activity.login) AS display_name,
+                       COUNT(DISTINCT activity.bucket_start) AS active_windows,
+                       COALESCE(SUM(CASE WHEN activity.kind='interaction'
+                                         THEN activity.seen_count ELSE 0 END), 0)
+                           AS public_interactions,
+                       COALESCE(SUM(CASE WHEN activity.kind='observation' THEN 1 ELSE 0 END), 0)
+                           AS observation_buckets,
+                       COUNT(DISTINCT activity.source) AS source_count,
+                       MAX(activity.last_seen_at) AS last_seen_at
+                FROM player_activity AS activity
+                LEFT JOIN players ON players.login=activity.login
+                WHERE activity.first_seen_at >= ? AND activity.first_seen_at < ?
+                GROUP BY activity.login
+                ORDER BY active_windows DESC, public_interactions DESC,
+                         observation_buckets DESC, activity.login COLLATE NOCASE
+                LIMIT ?
+                """,
+                (timestamp(start), timestamp(end), safe_limit),
+            ).fetchall()
+            return [
+                {
+                    "login": str(row["login"]),
+                    "display_name": row["display_name"],
+                    "active_windows": int(row["active_windows"] or 0),
+                    "public_interactions": int(row["public_interactions"] or 0),
+                    "observation_buckets": int(row["observation_buckets"] or 0),
+                    "source_count": int(row["source_count"] or 0),
+                    "last_seen_at": row["last_seen_at"],
+                }
+                for row in rows
+            ]
+
+        start_24h = hourly_buckets[0][1]
+        start_30d = daily_buckets[0][1]
+        return {
+            "generated_at": now_utc.isoformat(timespec="milliseconds"),
+            "timezone": timezone_name,
+            "periods": {
+                "24h": {
+                    "start_at": timestamp(start_24h),
+                    "end_at": timestamp(now_utc),
+                    "totals": aggregate(start_24h, now_utc),
+                    "timeline": timeline(hourly_buckets),
+                    "top_players": ranking(start_24h, now_utc),
+                },
+                "30d": {
+                    "start_at": timestamp(start_30d),
+                    "end_at": timestamp(now_utc),
+                    "totals": aggregate(start_30d, now_utc),
+                    "timeline": timeline(daily_buckets),
+                    "top_players": ranking(start_30d, now_utc),
+                },
+            },
+            "definitions": {
+                "active_windows_minutes": 30,
+                "ranking": "distinct_player_windows",
+                "observations_are_online_proof": False,
+            },
         }
 
     async def upsert_player(self, login: str, source: str, display_name: str | None = None, observed_at: str | None = None) -> None:
