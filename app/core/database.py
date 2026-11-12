@@ -267,6 +267,8 @@ class CoreDatabase:
             );
             CREATE INDEX IF NOT EXISTS idx_player_activity_login_time
                 ON player_activity(login, last_seen_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_player_activity_first_seen
+                ON player_activity(first_seen_at);
             CREATE TABLE IF NOT EXISTS collection_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 module TEXT NOT NULL,
