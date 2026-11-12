@@ -346,10 +346,14 @@ class CoreDatabase:
             (normalized, max(1, min(int(limit), 500))),
         ).fetchall()
         events = [dict(row) for row in rows]
-        interactions = sorted(
-            (row for row in events if row["kind"] == "interaction"),
-            key=lambda row: row["first_seen_at"],
-        )
+        interactions = [
+            dict(row) for row in self.db.execute(
+                """SELECT first_seen_at,last_seen_at,seen_count FROM player_activity
+                   WHERE login=? COLLATE NOCASE AND kind='interaction'
+                   ORDER BY first_seen_at LIMIT 5000""",
+                (normalized,),
+            ).fetchall()
+        ]
         estimated_seconds = 0.0
         previous_end = None
         sessions = 0
