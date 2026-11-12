@@ -47,7 +47,11 @@ jobs:
         run: |
           node --check app/web/static/app.js
           node --check app/web/static/auction-items.js
+          node --check app/web/static/activity-chart-utils.js
           node --check app/web/static/debug.js
+
+      - name: Run frontend unit tests
+        run: node --test tests/frontend/*.test.js
 
       - name: Run tests with coverage
         env:
