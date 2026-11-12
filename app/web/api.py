@@ -100,6 +100,19 @@ async def module_player(request: Request, module_id: str, login: str):
     return {"module": module_id, "login": normalized, **(await module.player_profile(normalized))}
 
 
+@router.get("/activity")
+async def activity_overview(
+    request: Request,
+    limit: int = Query(20, ge=1, le=50),
+    tz: str = Query("UTC", max_length=64),
+):
+    try:
+        ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(400, "Некорректный часовой пояс") from None
+    return await request.app.state.core_db.get_activity_overview(limit=limit, timezone_name=tz)
+
+
 @router.get("/players")
 async def players(
     request: Request,
