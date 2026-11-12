@@ -400,7 +400,7 @@ class CoreDatabase:
         )
         self.db.commit()
 
-    async def add_players(self, logins: Iterable[str] | Mapping[str, str | None], source: str) -> None:
+    async def add_players(self, logins: Iterable[str] | Mapping[str, str | None], source: str, *, record_activity: bool = True) -> None:
         """Register players in one transaction.
 
         ``logins`` is either an iterable of logins or a mapping login -> display name.
@@ -425,7 +425,8 @@ class CoreDatabase:
                    ON CONFLICT(login, source) DO UPDATE SET last_seen_at=excluded.last_seen_at""",
                 (normalized, source, at, at),
             )
-            self._record_activity(normalized, source, "observation", at)
+            if record_activity:
+                self._record_activity(normalized, source, "observation", at)
         self.db.commit()
 
     async def list_players(self, search: str = "", limit: int = 100, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
