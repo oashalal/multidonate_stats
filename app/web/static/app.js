@@ -369,6 +369,22 @@ function renderCity(data) {
   return html;
 }
 
+function mineTable(headers, rows, emptyText = "Пока нет записей.") {
+  if (!rows?.length) return empty(emptyText);
+  const visibleLimit = 20;
+  const renderedRows = rows.map((row, index) => {
+    const extra = index >= visibleLimit ? " hidden data-mine-extra" : "";
+    const cells = headers.map(h => "<td>" + (h.render ? h.render(row) : escapeHtml(row[h.key] ?? "—")) + "</td>").join("");
+    return "<tr" + extra + ">" + cells + "</tr>";
+  }).join("");
+  const headerCells = headers.map(h => "<th>" + escapeHtml(h.label) + "</th>").join("");
+  const hiddenCount = Math.max(0, rows.length - visibleLimit);
+  const expand = hiddenCount
+    ? '<button type="button" class="button secondary mine-table-expand" data-mine-expand>Показать ещё ' + numberText(hiddenCount) + " строк</button>"
+    : "";
+  return '<div class="mine-table-block"><div class="table-wrap"><table class="data-table"><thead><tr>'
+    + headerCells + "</tr></thead><tbody>" + renderedRows + "</tbody></table></div>" + expand + "</div>";
+}
 function renderMine(data) {
   const latest = data.global || {};
   const floor = data.floor || {};
@@ -402,14 +418,15 @@ function renderMine(data) {
       <div class="floor-details"><span><small>Самоцвет</small><b>${escapeHtml(GEM_LABELS[floor.gem || latest.gem] || floor.gem || latest.gem || "—")}</b></span><span><small>Копают</small><b>${numberText(floor.workers ?? latest.floor_workers)}</b></span><span><small>Выкопано клеток</small><b>${numberText(floor.dug_cells)}</b></span></div></section>`;
   }
   html += `<section class="panel content-panel"><div class="panel-head"><div><h2>Лучшие копатели недели</h2><p>Общий рейтинг вклада в шахту</p></div></div>
-    ${table([
+    ${mineTable([
       { label: "Место", render: r => numberText(r.place) },
       { label: "Игрок", render: r => `<button class="text-link" data-player="${escapeHtml(r.login)}">${escapeHtml(r.login)}</button>` },
       { label: "Вклад", render: r => numberText(r.work_value) },
     ], leaderboard, "Рейтинг появится после первых обновлений шахты.")}
   </section>`;
+  html += `<div class="mine-table-grid">`;
   html += `<section class="panel content-panel"><div class="panel-head"><div><h2>Участники шахты</h2><p>Игроки, замеченные в общих данных шахты</p></div><span class="count-chip">${numberText(data.counts?.players_known ?? players.length)}</span></div>
-    ${table([
+    ${mineTable([
       { label: "Игрок", render: r => `<button class="text-link" data-player="${escapeHtml(r.login)}">${escapeHtml(r.display_name || r.login)}</button>` },
       { label: "Уровень", render: r => numberText(r.level) },
       { label: "Кирка", render: r => numberText(r.pickaxe_level) },
@@ -417,12 +434,13 @@ function renderMine(data) {
     ], players, "Пока нет карточек участников. Игроки появятся после сбора общего рейтинга или публичных карточек.")}
   </section>`;
   html += `<section class="panel content-panel"><div class="panel-head"><div><h2>Вклад в текущий этаж</h2><p>Сколько клеток отмечено за каждым участником</p></div></div>
-    ${table([
+    ${mineTable([
       { label: "Игрок", render: r => `<button class="text-link" data-player="${escapeHtml(r.login)}">${escapeHtml(r.login)}</button>` },
       { label: "Клеток", render: r => numberText(r.cells) },
       { label: "Последнее участие", render: r => shortDate(r.last_seen_at) },
     ], contributors, "Пока нет данных о вкладе в текущий этаж.")}
   </section>`;
+  html += `</div>`;
   return html;
 }
 
@@ -735,6 +753,16 @@ async function loadModuleData(moduleId) {
     html += renderModuleContent(moduleId, data);
     contentBox.innerHTML = html;
     if (moduleId === "auction") window.auctionItemStats.bind(contentBox);
+    if (moduleId === "mine") {
+      contentBox.querySelectorAll("[data-mine-expand]").forEach(button => {
+        button.addEventListener("click", () => {
+          button.closest(".mine-table-block")
+            ?.querySelectorAll("[data-mine-extra][hidden]")
+            .forEach(row => { row.hidden = false; });
+          button.remove();
+        });
+      });
+    }
     contentBox.querySelectorAll("[data-player]").forEach(button => {
       button.addEventListener("click", () => {
         const login = button.dataset.player;
