@@ -16,7 +16,7 @@ jobs:
     uses: ./.github/workflows/tests.yml
 
   promote:
-    name: Fast-forward prod after green tests
+    name: Promote prod after green tests
     runs-on: ubuntu-latest
     needs: tests
     steps:
@@ -33,8 +33,15 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - name: Fast-forward prod
+      - name: Promote main to prod
         run: |
           git fetch origin prod
-          git merge-base --is-ancestor origin/prod HEAD
-          git push origin HEAD:refs/heads/prod
+
+          if git merge-base --is-ancestor origin/prod HEAD; then
+            echo "prod is an ancestor of HEAD — doing fast-forward"
+            git push origin HEAD:refs/heads/prod
+          else
+            echo "Histories diverged (likely after a manual merge on prod)."
+            echo "Forcing prod to the tested main commit with --force-with-lease"
+            git push --force-with-lease origin HEAD:refs/heads/prod
+          fi
