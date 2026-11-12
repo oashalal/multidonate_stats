@@ -253,6 +253,19 @@ class CoreDatabase:
             );
             CREATE INDEX IF NOT EXISTS idx_players_last_seen ON players(last_seen_at DESC);
             CREATE INDEX IF NOT EXISTS idx_sources_source ON player_sources(source, last_seen_at DESC);
+            CREATE TABLE IF NOT EXISTS player_activity (
+                login TEXT NOT NULL COLLATE NOCASE,
+                source TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('observation', 'interaction')),
+                bucket_start TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                seen_count INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY(login, source, kind, bucket_start),
+                FOREIGN KEY(login) REFERENCES players(login) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_player_activity_login_time
+                ON player_activity(login, last_seen_at DESC);
             CREATE TABLE IF NOT EXISTS collection_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 module TEXT NOT NULL,
@@ -286,6 +299,82 @@ class CoreDatabase:
             self._db.close()
             self._db = None
 
+    @staticmethod
+    def _activity_bucket(observed_at: str) -> str:
+        try:
+            value = datetime.fromisoformat(observed_at.replace("Z", "+00:00"))
+            if value.tzinfo is None:
+                value = value.replace(tzinfo=timezone.utc)
+            value = value.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            value = datetime.now(timezone.utc)
+        epoch = int(value.timestamp())
+        bucket = datetime.fromtimestamp(epoch - epoch % 1800, timezone.utc)
+        return bucket.isoformat(timespec="seconds")
+
+    def _record_activity(self, login: str, source: str, kind: str, observed_at: str) -> None:
+        bucket = self._activity_bucket(observed_at)
+        self.db.execute(
+            """INSERT INTO player_activity(login,source,kind,bucket_start,first_seen_at,last_seen_at,seen_count)
+               VALUES(?,?,?,?,?,?,1)
+               ON CONFLICT(login,source,kind,bucket_start) DO UPDATE SET
+                 first_seen_at=MIN(player_activity.first_seen_at,excluded.first_seen_at),
+                 last_seen_at=MAX(player_activity.last_seen_at,excluded.last_seen_at),
+                 seen_count=player_activity.seen_count+1""",
+            (login.lower(), source, kind, bucket, observed_at, observed_at),
+        )
+
+    async def record_player_activity(
+        self, observations: Iterable[tuple[str, str]], source: str, kind: str = "interaction"
+    ) -> None:
+        """Store timestamped public activity; repeated observations share a 30-minute bucket."""
+        for raw_login, observed_at in observations:
+            login = valid_login(raw_login)
+            if not login or not isinstance(observed_at, str):
+                continue
+            self._record_activity(login, source, kind, observed_at)
+        self.db.commit()
+
+    async def get_player_activity(self, login: str, limit: int = 200) -> dict[str, Any]:
+        normalized = valid_login(login)
+        if not normalized:
+            return {"available": False, "events": [], "estimated_playtime_minutes": None}
+        rows = self.db.execute(
+            """SELECT source,kind,bucket_start,first_seen_at,last_seen_at,seen_count
+               FROM player_activity WHERE login=? COLLATE NOCASE
+               ORDER BY last_seen_at DESC LIMIT ?""",
+            (normalized, max(1, min(int(limit), 500))),
+        ).fetchall()
+        events = [dict(row) for row in rows]
+        interactions = sorted(
+            (row for row in events if row["kind"] == "interaction"),
+            key=lambda row: row["first_seen_at"],
+        )
+        estimated_seconds = 0.0
+        previous_end = None
+        sessions = 0
+        for row in interactions:
+            start = datetime.fromisoformat(row["first_seen_at"].replace("Z", "+00:00"))
+            end = datetime.fromisoformat(row["last_seen_at"].replace("Z", "+00:00"))
+            if start.tzinfo is None:
+                start = start.replace(tzinfo=timezone.utc)
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=timezone.utc)
+            if previous_end is None or (start - previous_end).total_seconds() > 1800:
+                sessions += 1
+            else:
+                estimated_seconds += max(0.0, (start - previous_end).total_seconds())
+            estimated_seconds += max(0.0, (end - start).total_seconds())
+            previous_end = max(previous_end, end) if previous_end else end
+        return {
+            "available": bool(events),
+            "events": events,
+            "interaction_count": sum(int(row["seen_count"]) for row in interactions),
+            "sessions_count": sessions,
+            "estimated_playtime_minutes": int(estimated_seconds // 60) if interactions else None,
+            "estimate_basis": "public_interactions_only",
+        }
+
     async def upsert_player(self, login: str, source: str, display_name: str | None = None, observed_at: str | None = None) -> None:
         at = observed_at or utc_now()
         self.db.execute(
@@ -300,6 +389,7 @@ class CoreDatabase:
                ON CONFLICT(login, source) DO UPDATE SET last_seen_at=excluded.last_seen_at""",
             (login.lower(), source, at, at),
         )
+        self._record_activity(login, source, "observation", at)
         self.db.commit()
 
     async def purge_player_source(self, source: str) -> None:
@@ -335,6 +425,7 @@ class CoreDatabase:
                    ON CONFLICT(login, source) DO UPDATE SET last_seen_at=excluded.last_seen_at""",
                 (normalized, source, at, at),
             )
+            self._record_activity(normalized, source, "observation", at)
         self.db.commit()
 
     async def list_players(self, search: str = "", limit: int = 100, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
