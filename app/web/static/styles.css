@@ -319,3 +319,24 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
   .player-activity-head { flex-direction: column; }
   .player-activity-estimate { align-items: flex-start; text-align: left; }
 }
+
+
+/* Mine tables */
+.mine-table-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.mine-table-grid > .panel,
+.mine-table-block { min-width: 0; }
+.mine-table-block .table-wrap { max-width: 100%; }
+.mine-table-expand {
+  display: block;
+  width: 100%;
+  margin-top: 9px;
+}
+.mine-table-block tr[hidden] { display: none !important; }
+@media (max-width: 720px) {
+  .mine-table-grid { grid-template-columns: 1fr; }
+}
