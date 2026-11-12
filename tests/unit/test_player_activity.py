@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app.core.database import CoreDatabase
@@ -41,6 +42,58 @@ class PlayerActivityTests(unittest.TestCase):
         self.assertEqual(activity["sessions_count"], 2)
         self.assertEqual(activity["estimated_playtime_minutes"], 20)
         self.assertEqual(activity["estimate_basis"], "public_interactions_only")
+
+    def test_activity_overview_aggregates_windows_and_ranks_players(self):
+        now = datetime(2026, 11, 12, 12, 40, tzinfo=timezone.utc)
+        asyncio.run(self.core.upsert_player(
+            "alice", "mine", "Alice", "2026-11-12T12:10:00+00:00"
+        ))
+        asyncio.run(self.core.upsert_player(
+            "alice", "auction", "Alice", "2026-11-12T12:15:00+00:00"
+        ))
+        asyncio.run(self.core.upsert_player(
+            "alice", "chat", "Alice", "2026-11-12T12:18:00+00:00"
+        ))
+        asyncio.run(self.core.record_player_activity([
+            ("alice", "2026-11-12T12:20:00+00:00"),
+            ("alice", "2026-11-12T12:25:00+00:00"),
+        ], "chat"))
+        asyncio.run(self.core.upsert_player(
+            "bob", "mine", "Bob", "2026-11-10T10:00:00+00:00"
+        ))
+
+        overview = asyncio.run(self.core.get_activity_overview(
+            limit=10, timezone_name="UTC", now=now
+        ))
+        day = overview["periods"]["24h"]
+        month = overview["periods"]["30d"]
+
+        self.assertEqual(day["totals"], {
+            "active_players": 1,
+            "active_windows": 1,
+            "public_interactions": 2,
+            "observation_buckets": 3,
+            "source_count": 3,
+        })
+        self.assertEqual(month["totals"]["active_players"], 2)
+        self.assertEqual(month["totals"]["active_windows"], 2)
+        self.assertEqual(month["totals"]["public_interactions"], 2)
+        self.assertEqual(month["totals"]["observation_buckets"], 4)
+        self.assertEqual(len(day["timeline"]), 24)
+        self.assertEqual(len(month["timeline"]), 30)
+        active_hour = next(
+            row for row in day["timeline"] if row["hour"] == "2026-11-12T12:00+00:00"
+        )
+        self.assertEqual(active_hour["active_players"], 1)
+        active_day = next(
+            row for row in month["timeline"] if row["date"] == "2026-11-12"
+        )
+        self.assertEqual(active_day["active_players"], 1)
+        self.assertEqual(day["top_players"][0]["login"], "alice")
+        self.assertEqual(day["top_players"][0]["active_windows"], 1)
+        self.assertEqual(day["top_players"][0]["public_interactions"], 2)
+        self.assertEqual(day["top_players"][0]["source_count"], 3)
+        self.assertEqual(overview["definitions"]["active_windows_minutes"], 30)
 
     def test_invalid_login_is_not_added_to_activity(self):
         asyncio.run(self.core.record_player_activity(

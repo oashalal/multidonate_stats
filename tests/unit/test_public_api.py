@@ -26,6 +26,11 @@ class FakeRegistry:
         return [FakeModule()]
 
 
+class FakeActivityDatabase:
+    async def get_activity_overview(self, limit=20, timezone_name="UTC"):
+        return {"limit": limit, "timezone": timezone_name}
+
+
 class PublicApiTests(unittest.TestCase):
     def setUp(self):
         app = FastAPI()
@@ -35,6 +40,24 @@ class PublicApiTests(unittest.TestCase):
 
     def tearDown(self):
         self.client.close()
+
+    def test_activity_endpoint_validates_timezone_and_limit(self):
+        app = FastAPI()
+        app.include_router(public_router)
+        app.state.module_registry = FakeRegistry()
+        app.state.core_db = FakeActivityDatabase()
+        client = TestClient(app)
+        try:
+            valid = client.get("/api/activity?limit=12&tz=Europe%2FTallinn")
+            invalid_zone = client.get("/api/activity?tz=Not%2FAZone")
+            invalid_limit = client.get("/api/activity?limit=0")
+        finally:
+            client.close()
+
+        self.assertEqual(valid.status_code, 200)
+        self.assertEqual(valid.json(), {"limit": 12, "timezone": "Europe/Tallinn"})
+        self.assertEqual(invalid_zone.status_code, 400)
+        self.assertEqual(invalid_limit.status_code, 422)
 
     def test_public_status_remains_coarse_and_does_not_expose_debug_fields(self):
         response = self.client.get("/api/status")

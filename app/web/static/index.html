@@ -24,6 +24,7 @@
     <aside class="sidebar">
       <div class="nav-caption">МИР ИГРЫ</div>
       <button class="nav-item active" data-page="players"><span class="nav-icon">♙</span> Игроки <span id="players-total" class="nav-count">—</span></button>
+      <button class="nav-item" data-page="activity"><span class="nav-icon">◷</span> Активность</button>
       <div class="nav-caption modules-caption">РАЗДЕЛЫ</div>
       <div id="module-nav" class="module-nav"><div class="nav-loading">Загрузка разделов…</div></div>
       <div class="sidebar-foot"><span class="dot good"></span><span>Только просмотр игровых данных</span></div>
@@ -49,6 +50,18 @@
             <div class="empty large"><span class="empty-icon">♙</span><strong>Профиль игрока</strong><span>Выберите игрока в списке.</span></div>
           </section>
         </div>
+      </section>
+
+      <section id="page-activity" class="page">
+        <div class="page-head">
+          <div>
+            <div class="eyebrow">ИГРОВОЕ СООБЩЕСТВО</div>
+            <h1>Активность сайта</h1>
+            <p>Сводная активность игроков во всех общих источниках: чаты, шахта, аукцион и другие разделы.</p>
+          </div>
+          <button id="activity-reload" class="button secondary">Обновить данные</button>
+        </div>
+        <div id="activity-overview" class="activity-page-content"><div class="empty">Загружаем статистику активности…</div></div>
       </section>
 
       <section id="page-module" class="page">
