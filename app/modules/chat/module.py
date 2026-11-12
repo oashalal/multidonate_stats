@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from app.core.config import settings
 from app.core.module import BaseModule, ModuleContext
 from app.core.http_client import GameApiError
-from app.core.utils import utc_now, valid_login
+from app.core.utils import activity_windows, utc_now, valid_login
 
 
 ROOMS = ("city", "mine")
@@ -414,38 +414,12 @@ class ChatModule(BaseModule):
         db = self.db.db
         zone = ZoneInfo(timezone_name)
         now_local = datetime.now(zone)
-        now_utc = now_local.astimezone(timezone.utc)
-        today = now_local.date()
-        start_day = today - timedelta(days=29)
-
-        daily_buckets: list[tuple[str, datetime, datetime]] = []
-        for offset in range(30):
-            day = start_day + timedelta(days=offset)
-            local_start = datetime.combine(day, datetime.min.time(), tzinfo=zone)
-            local_end = datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=zone)
-            if day == today:
-                local_end = now_local
-            daily_buckets.append((day.isoformat(), local_start, local_end))
+        daily_buckets, hourly_buckets = activity_windows(now_local)
         by_day = self._count_time_buckets(db, daily_buckets)
         timeline = [
-            {
-                "date": (start_day + timedelta(days=offset)).isoformat(),
-                "messages": by_day.get((start_day + timedelta(days=offset)).isoformat(), 0),
-            }
-            for offset in range(30)
+            {"date": label, "messages": by_day.get(label, 0)}
+            for label, _, _ in daily_buckets
         ]
-
-        # Keep 24 real elapsed one-hour buckets, aligned to the current local
-        # hour. ISO labels retain their UTC offset (important at DST changes).
-        current_hour_local = now_local.replace(minute=0, second=0, microsecond=0)
-        current_hour_utc = current_hour_local.astimezone(timezone.utc)
-        first_hour_utc = current_hour_utc - timedelta(hours=23)
-        hourly_buckets: list[tuple[str, datetime, datetime]] = []
-        for offset in range(24):
-            hour_start_utc = first_hour_utc + timedelta(hours=offset)
-            hour_end_utc = min(hour_start_utc + timedelta(hours=1), now_utc)
-            local_label = hour_start_utc.astimezone(zone).isoformat(timespec="minutes")
-            hourly_buckets.append((local_label, hour_start_utc, hour_end_utc))
         by_hour = self._count_time_buckets(db, hourly_buckets)
         hourly_timeline = [
             {"hour": label, "messages": by_hour.get(label, 0)}

@@ -281,6 +281,9 @@ async function openPlayer(login) {
         });
       });
     });
+    if (window.matchMedia("(max-width: 800px)").matches) {
+      panel.scrollIntoView({ block: "start" });
+    }
   } catch (error) {
     if (seq !== state.seq.profile) return;
     panel.innerHTML = empty("Не удалось открыть профиль", "Попробуйте обновить страницу.");
@@ -349,7 +352,17 @@ function renderMine(data) {
       ${metric("Сейчас копают", latest.players_digging == null ? "—" : numberText(latest.players_digging))}
       ${metric("Гуляют по шахте", latest.players_walking == null ? "—" : numberText(latest.players_walking))}
     </div>
-  </section>`;
+  </section>
+  <div class="chat-charts-grid">
+    <section class="panel content-panel chat-chart-panel">
+      <div class="panel-head"><div><h2>Копающие по дням</h2><p>Максимум одновременно копающих · последние 30 дней</p></div><span class="count-chip">30 дней</span></div>
+      ${renderActivityChart(data.digging_timeline, "day", "diggers", "Максимум одновременно копающих")}
+    </section>
+    <section class="panel content-panel chat-chart-panel">
+      <div class="panel-head"><div><h2>Копающие по часам</h2><p>Максимум одновременно копающих · последние 24 часа</p></div><span class="count-chip">24 часа</span></div>
+      ${renderActivityChart(data.digging_hourly_timeline, "hour", "diggers", "Максимум одновременно копающих")}
+    </section>
+  </div>`;
   if (floor.floor_key || floorNumber != null) {
     html += `<section class="panel content-panel"><div class="panel-head"><div><h2>Текущий этаж</h2><p>${escapeHtml(biome)}${danger != null ? ` · опасность ${escapeHtml(danger)}` : ""}</p></div><span class="count-chip">№ ${escapeHtml(floorNumber ?? "—")}</span></div>
       <div class="floor-details"><span><small>Самоцвет</small><b>${escapeHtml(GEM_LABELS[floor.gem || latest.gem] || floor.gem || latest.gem || "—")}</b></span><span><small>Копают</small><b>${numberText(floor.workers ?? latest.floor_workers)}</b></span><span><small>Выкопано клеток</small><b>${numberText(floor.dug_cells)}</b></span></div></section>`;
@@ -421,17 +434,27 @@ function renderQuest(data) {
   </section>${historyHtml}`;
 }
 
-function renderChatTimeline(points, mode = "day") {
+function renderActivityChart(points, mode = "day", valueKey = "messages", subject = "Значения") {
   const values = Array.isArray(points) ? points : [];
-  if (!values.length) return empty("Истории сообщений пока нет.");
-  const max = Math.max(1, ...values.map(point => Number(point.messages) || 0));
+  if (!values.length) return empty("Истории за этот период пока нет.");
+  const numeric = values.map(point => {
+    const raw = point?.[valueKey];
+    if (raw == null || raw === "") return null;
+    const number = Number(raw);
+    return Number.isFinite(number) ? number : null;
+  });
+  if (!numeric.some(value => value != null)) {
+    return empty("Наблюдений за этот период пока нет.", "График заполнится после следующих сборов.");
+  }
+  const max = Math.max(1, ...numeric.filter(value => value != null));
   const width = 600, height = 210, left = 42, right = 12, top = 14, bottom = 30;
+  const hasGap = numeric.some(value => value == null);
   const coords = values.map((point, index) => ({
     x: left + (values.length <= 1 ? 0 : index * (width - left - right) / (values.length - 1)),
-    y: top + (1 - (Number(point.messages) || 0) / max) * (height - top - bottom),
-    value: Number(point.messages) || 0,
+    y: numeric[index] == null ? null : top + (1 - numeric[index] / max) * (height - top - bottom),
+    value: numeric[index],
+    label: mode === "hour" ? point.hour : point.date,
   }));
-  const polyline = coords.map(point => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ");
   const grid = [0, 0.5, 1].map(fraction => {
     const y = top + fraction * (height - top - bottom);
     const value = Math.round(max * (1 - fraction));
@@ -457,14 +480,35 @@ function renderChatTimeline(points, mode = "day") {
       ? String(value)
       : parsedHour.toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   };
-  const first = mode === "hour" ? values[0]?.hour : values[0]?.date;
-  const last = mode === "hour" ? values[values.length - 1]?.hour : values[values.length - 1]?.date;
+  const segments = [];
+  let current = [];
+  coords.forEach(point => {
+    if (point.value == null) {
+      if (current.length) segments.push(current);
+      current = [];
+      return;
+    }
+    current.push(point);
+  });
+  if (current.length) segments.push(current);
+  const lines = segments.filter(segment => segment.length > 1).map(segment =>
+    `<polyline class="chat-chart-line" points="${segment.map(point => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ")}"/>`
+  ).join("");
+  const dots = coords.filter((point, index) => {
+    if (point.value == null) return false;
+    if (hasGap) return true;
+    return point.value > 0 && (index === 0 || index === coords.length - 1 || point.value === max);
+  }).map(point =>
+    `<circle class="chat-chart-dot" cx="${point.x}" cy="${point.y}" r="3.5"><title>${escapeHtml(label(point.label))}: ${escapeHtml(numberText(point.value))}</title></circle>`
+  ).join("");
+  const first = coords[0]?.label;
+  const last = coords[coords.length - 1]?.label;
   const period = mode === "hour" ? "по часам за последние 24 часа" : "по дням за последние 30 дней";
   return `<div class="chat-chart-wrap">
-    <svg class="chat-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Количество публичных сообщений ${period}">
+    <svg class="chat-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(subject)} ${period}">
       ${grid}
-      <polyline class="chat-chart-line" points="${polyline}"/>
-      ${coords.filter((point, index) => point.value > 0 && (index === 0 || index === coords.length - 1 || point.value === max)).map(point => `<circle class="chat-chart-dot" cx="${point.x}" cy="${point.y}" r="3.5"/>`).join("")}
+      ${lines}
+      ${dots}
       <text x="${left}" y="${height - 7}" class="chat-chart-axis">${escapeHtml(label(first))}</text>
       <text x="${width - right}" y="${height - 7}" text-anchor="end" class="chat-chart-axis">${escapeHtml(label(last))}</text>
     </svg>
@@ -485,11 +529,11 @@ function renderChat(data) {
     <div class="chat-charts-grid">
       <section class="panel content-panel chat-chart-panel">
         <div class="panel-head"><div><h2>Активность по дням</h2><p>Количество публичных сообщений · последние 30 дней</p></div><span class="count-chip">30 дней</span></div>
-        ${renderChatTimeline(data.timeline, "day")}
+        ${renderActivityChart(data.timeline, "day", "messages", "Количество публичных сообщений")}
       </section>
       <section class="panel content-panel chat-chart-panel">
         <div class="panel-head"><div><h2>Активность по часам</h2><p>Количество публичных сообщений · последние 24 часа</p></div><span class="count-chip">24 часа</span></div>
-        ${renderChatTimeline(data.hourly_timeline, "hour")}
+        ${renderActivityChart(data.hourly_timeline, "hour", "messages", "Количество публичных сообщений")}
       </section>
     </div>
     <div class="chat-ranking-grid">
@@ -557,7 +601,7 @@ async function loadModuleData(moduleId) {
   try {
     const [view, data] = await Promise.all([
       api(`/api/modules/${encodeURIComponent(moduleId)}/view`),
-      api(`/api/modules/${encodeURIComponent(moduleId)}/normalized?limit=100${moduleId === "chat" ? `&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}` : ""}`),
+      api(`/api/modules/${encodeURIComponent(moduleId)}/normalized?limit=100${moduleId === "chat" || moduleId === "mine" ? `&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}` : ""}`),
     ]);
     if (seq !== state.seq.module) return;
     const summary = view.summary || {};

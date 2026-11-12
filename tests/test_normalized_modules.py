@@ -229,6 +229,13 @@ class NormalizedModuleTests(unittest.TestCase):
             profile = await mine.player_profile("alice")
             self.assertEqual(view["global"]["players_here"], 187)
             self.assertEqual(view["global"]["players_walking"], 17)
+            self.assertEqual(len(view["digging_timeline"]), 30)
+            self.assertEqual(len(view["digging_hourly_timeline"]), 24)
+            self.assertIn(96, [point["diggers"] for point in view["digging_timeline"]])
+            self.assertEqual(
+                mine.db.db.execute("SELECT COUNT(*) FROM mine_activity_samples").fetchone()[0],
+                1,
+            )
             alice_row = next(row for row in view["players"] if row["login"] == "alice")
             self.assertEqual(alice_row["pickaxe_level"], 3)
             self.assertEqual(view["floor"]["floor_number"], 13)
