@@ -133,6 +133,10 @@ async def collect_request_metrics(request: Request, call_next):
     try:
         response = await call_next(request)
         status_code = response.status_code
+        # Revalidate HTML and frontend assets on every navigation/request so
+        # browsers do not keep serving stale files after a deployment.
+        if path == "/" or path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
     finally:
         route = request.scope.get("route")
