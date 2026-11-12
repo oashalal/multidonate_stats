@@ -39,9 +39,30 @@ class PlayerActivityTests(unittest.TestCase):
         activity = asyncio.run(self.core.get_player_activity("alice"))
 
         self.assertEqual(activity["interaction_count"], 3)
+        self.assertEqual(activity["public_message_count"], 3)
+        self.assertEqual(activity["mine_presence_count"], 0)
         self.assertEqual(activity["sessions_count"], 2)
         self.assertEqual(activity["estimated_playtime_minutes"], 20)
-        self.assertEqual(activity["estimate_basis"], "public_interactions_only")
+        self.assertEqual(activity["estimate_basis"], "public_chat_and_mine_presence")
+
+    def test_mine_presence_extends_estimate_and_overlapping_sources_are_not_double_counted(self):
+        asyncio.run(self.core.upsert_player("alice", "mine", "Alice"))
+        asyncio.run(self.core.record_player_activity([
+            ("alice", "2026-11-10T10:00:00+00:00"),
+            ("alice", "2026-11-10T10:10:00+00:00"),
+        ], "chat"))
+        asyncio.run(self.core.record_player_activity([
+            ("alice", "2026-11-10T10:05:00+00:00"),
+            ("alice", "2026-11-10T10:15:00+00:00"),
+        ], "mine"))
+
+        activity = asyncio.run(self.core.get_player_activity("alice"))
+
+        self.assertEqual(activity["public_message_count"], 2)
+        self.assertEqual(activity["mine_presence_count"], 2)
+        self.assertEqual(activity["interaction_count"], 4)
+        self.assertEqual(activity["sessions_count"], 1)
+        self.assertEqual(activity["estimated_playtime_minutes"], 15)
 
     def test_activity_overview_aggregates_windows_and_ranks_players(self):
         now = datetime(2026, 11, 12, 12, 40, tzinfo=timezone.utc)
@@ -58,6 +79,9 @@ class PlayerActivityTests(unittest.TestCase):
             ("alice", "2026-11-12T12:20:00+00:00"),
             ("alice", "2026-11-12T12:25:00+00:00"),
         ], "chat"))
+        asyncio.run(self.core.record_player_activity([
+            ("alice", "2026-11-12T12:26:00+00:00"),
+        ], "mine"))
         asyncio.run(self.core.upsert_player(
             "bob", "mine", "Bob", "2026-11-10T10:00:00+00:00"
         ))
@@ -72,12 +96,14 @@ class PlayerActivityTests(unittest.TestCase):
             "active_players": 1,
             "active_windows": 1,
             "public_interactions": 2,
+            "mine_presence_count": 1,
             "observation_buckets": 3,
             "source_count": 3,
         })
         self.assertEqual(month["totals"]["active_players"], 2)
         self.assertEqual(month["totals"]["active_windows"], 2)
         self.assertEqual(month["totals"]["public_interactions"], 2)
+        self.assertEqual(month["totals"]["mine_presence_count"], 1)
         self.assertEqual(month["totals"]["observation_buckets"], 4)
         self.assertEqual(len(day["timeline"]), 24)
         self.assertEqual(len(month["timeline"]), 30)
@@ -85,6 +111,7 @@ class PlayerActivityTests(unittest.TestCase):
             row for row in day["timeline"] if row["hour"] == "2026-11-12T12:00+00:00"
         )
         self.assertEqual(active_hour["active_players"], 1)
+        self.assertEqual(active_hour["mine_presence_count"], 1)
         active_day = next(
             row for row in month["timeline"] if row["date"] == "2026-11-12"
         )
@@ -92,6 +119,7 @@ class PlayerActivityTests(unittest.TestCase):
         self.assertEqual(day["top_players"][0]["login"], "alice")
         self.assertEqual(day["top_players"][0]["active_windows"], 1)
         self.assertEqual(day["top_players"][0]["public_interactions"], 2)
+        self.assertEqual(day["top_players"][0]["mine_presence_count"], 1)
         self.assertEqual(day["top_players"][0]["source_count"], 3)
         self.assertEqual(overview["definitions"]["active_windows_minutes"], 30)
 

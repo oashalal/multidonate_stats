@@ -538,6 +538,7 @@ class MineModule(BaseModule):
         )
 
         discovered: set[str] = set()
+        active_diggers: set[str] = set()
         contributions = floor.get("dg")
         if isinstance(contributions, dict):
             for cell_index, logins in contributions.items():
@@ -557,6 +558,7 @@ class MineModule(BaseModule):
                         (settings.mine_context, floor_key, str(cell_index), login, now, now),
                     )
                     discovered.add(login)
+                    active_diggers.add(login)
 
         top = floor.get("top")
         if isinstance(top, list):
@@ -569,7 +571,16 @@ class MineModule(BaseModule):
                 old_key = f"history-{old_week.get('floor', 'unknown')}"
                 discovered |= await self._save_leaderboard(old_key, "history", old_week["top"], now)
         db.commit()
-        await self.ctx.core_db.add_players(discovered, self.module_id)
+        # The game's current-floor dg map renders players who are actively digging.
+        # Keep weekly/history board entries as passive observations only.
+        await self.ctx.core_db.add_players(active_diggers, self.module_id, record_activity=False)
+        await self.ctx.core_db.add_players(discovered - active_diggers, self.module_id)
+        if active_diggers:
+            await self.ctx.core_db.record_player_activity(
+                [(login, now) for login in sorted(active_diggers)],
+                self.module_id,
+                kind="interaction",
+            )
 
     async def _save_leaderboard(self, floor_key: str, kind: str, entries: list[Any], now: str) -> set[str]:
         """Store one board with a strictly increasing observation time.

@@ -350,37 +350,56 @@ class CoreDatabase:
             (normalized, max(1, min(int(limit), 500))),
         ).fetchall()
         events = [dict(row) for row in rows]
-        interactions = [
+        signals = [
             dict(row) for row in self.db.execute(
-                """SELECT first_seen_at,last_seen_at,seen_count FROM player_activity
+                """SELECT source,first_seen_at,last_seen_at,seen_count FROM player_activity
                    WHERE login=? COLLATE NOCASE AND kind='interaction'
+                     AND source IN ('chat', 'mine')
                    ORDER BY first_seen_at LIMIT 5000""",
                 (normalized,),
             ).fetchall()
         ]
-        estimated_seconds = 0.0
-        previous_end = None
-        sessions = 0
-        for row in interactions:
+
+        # A session is inferred between confirmed signals no more than 30 minutes apart.
+        # Chat messages and mine sightings can overlap, so merge their intervals before
+        # summing duration; otherwise the same elapsed minutes could be counted twice.
+        intervals: list[tuple[datetime, datetime]] = []
+        session_start: datetime | None = None
+        session_end: datetime | None = None
+        for row in signals:
             start = datetime.fromisoformat(row["first_seen_at"].replace("Z", "+00:00"))
             end = datetime.fromisoformat(row["last_seen_at"].replace("Z", "+00:00"))
             if start.tzinfo is None:
                 start = start.replace(tzinfo=timezone.utc)
             if end.tzinfo is None:
                 end = end.replace(tzinfo=timezone.utc)
-            if previous_end is None or (start - previous_end).total_seconds() > 1800:
-                sessions += 1
+            if session_end is None or (start - session_end).total_seconds() > 1800:
+                if session_start is not None and session_end is not None:
+                    intervals.append((session_start, session_end))
+                session_start, session_end = start, end
             else:
-                estimated_seconds += max(0.0, (start - previous_end).total_seconds())
-            estimated_seconds += max(0.0, (end - start).total_seconds())
-            previous_end = max(previous_end, end) if previous_end else end
+                session_end = max(session_end, end)
+        if session_start is not None and session_end is not None:
+            intervals.append((session_start, session_end))
+
+        estimated_seconds = sum(
+            max(0.0, (end - start).total_seconds()) for start, end in intervals
+        )
+        chat_count = sum(
+            int(row["seen_count"]) for row in signals if row["source"] == "chat"
+        )
+        mine_presence_count = sum(
+            int(row["seen_count"]) for row in signals if row["source"] == "mine"
+        )
         return {
             "available": bool(events),
             "events": events,
-            "interaction_count": sum(int(row["seen_count"]) for row in interactions),
-            "sessions_count": sessions,
-            "estimated_playtime_minutes": int(estimated_seconds // 60) if interactions else None,
-            "estimate_basis": "public_interactions_only",
+            "interaction_count": chat_count + mine_presence_count,
+            "public_message_count": chat_count,
+            "mine_presence_count": mine_presence_count,
+            "sessions_count": len(intervals),
+            "estimated_playtime_minutes": int(estimated_seconds // 60) if signals else None,
+            "estimate_basis": "public_chat_and_mine_presence",
         }
 
     async def get_activity_overview(
@@ -407,8 +426,10 @@ class CoreDatabase:
                 """
                 SELECT COUNT(DISTINCT login) AS active_players,
                        COUNT(DISTINCT login || '|' || bucket_start) AS active_windows,
-                       COALESCE(SUM(CASE WHEN kind='interaction' THEN seen_count ELSE 0 END), 0)
+                       COALESCE(SUM(CASE WHEN kind='interaction' AND source='chat' THEN seen_count ELSE 0 END), 0)
                            AS public_interactions,
+                       COALESCE(SUM(CASE WHEN kind='interaction' AND source='mine' THEN seen_count ELSE 0 END), 0)
+                           AS mine_presence_count,
                        COALESCE(SUM(CASE WHEN kind='observation' THEN 1 ELSE 0 END), 0)
                            AS observation_buckets,
                        COUNT(DISTINCT source) AS source_count
@@ -419,7 +440,7 @@ class CoreDatabase:
             ).fetchone()
             return {key: int(row[key] or 0) for key in (
                 "active_players", "active_windows", "public_interactions",
-                "observation_buckets", "source_count",
+                "mine_presence_count", "observation_buckets", "source_count",
             )}
 
         def timeline(buckets: list[tuple[str, datetime, datetime]]) -> list[dict[str, Any]]:
@@ -430,8 +451,10 @@ class CoreDatabase:
                 SELECT ? AS label,
                        COUNT(DISTINCT login) AS active_players,
                        COUNT(DISTINCT login || '|' || bucket_start) AS active_windows,
-                       COALESCE(SUM(CASE WHEN kind='interaction' THEN seen_count ELSE 0 END), 0)
+                       COALESCE(SUM(CASE WHEN kind='interaction' AND source='chat' THEN seen_count ELSE 0 END), 0)
                            AS public_interactions,
+                       COALESCE(SUM(CASE WHEN kind='interaction' AND source='mine' THEN seen_count ELSE 0 END), 0)
+                           AS mine_presence_count,
                        COALESCE(SUM(CASE WHEN kind='observation' THEN 1 ELSE 0 END), 0)
                            AS observation_buckets
                 FROM player_activity
@@ -449,6 +472,7 @@ class CoreDatabase:
                     "active_players": int(row["active_players"] or 0),
                     "active_windows": int(row["active_windows"] or 0),
                     "public_interactions": int(row["public_interactions"] or 0),
+                    "mine_presence_count": int(row["mine_presence_count"] or 0),
                     "observation_buckets": int(row["observation_buckets"] or 0),
                 }
                 for row in rows
@@ -461,9 +485,12 @@ class CoreDatabase:
                 SELECT activity.login,
                        COALESCE(NULLIF(MAX(players.display_name), ''), activity.login) AS display_name,
                        COUNT(DISTINCT activity.bucket_start) AS active_windows,
-                       COALESCE(SUM(CASE WHEN activity.kind='interaction'
+                       COALESCE(SUM(CASE WHEN activity.kind='interaction' AND activity.source='chat'
                                          THEN activity.seen_count ELSE 0 END), 0)
                            AS public_interactions,
+                       COALESCE(SUM(CASE WHEN activity.kind='interaction' AND activity.source='mine'
+                                         THEN activity.seen_count ELSE 0 END), 0)
+                           AS mine_presence_count,
                        COALESCE(SUM(CASE WHEN activity.kind='observation' THEN 1 ELSE 0 END), 0)
                            AS observation_buckets,
                        COUNT(DISTINCT activity.source) AS source_count,
@@ -473,7 +500,8 @@ class CoreDatabase:
                 WHERE activity.first_seen_at >= ? AND activity.first_seen_at < ?
                 GROUP BY activity.login
                 ORDER BY active_windows DESC, public_interactions DESC,
-                         observation_buckets DESC, activity.login COLLATE NOCASE
+                         mine_presence_count DESC, observation_buckets DESC,
+                         activity.login COLLATE NOCASE
                 LIMIT ?
                 """,
                 (timestamp(start), timestamp(end), safe_limit),
@@ -484,6 +512,7 @@ class CoreDatabase:
                     "display_name": row["display_name"],
                     "active_windows": int(row["active_windows"] or 0),
                     "public_interactions": int(row["public_interactions"] or 0),
+                    "mine_presence_count": int(row["mine_presence_count"] or 0),
                     "observation_buckets": int(row["observation_buckets"] or 0),
                     "source_count": int(row["source_count"] or 0),
                     "last_seen_at": row["last_seen_at"],

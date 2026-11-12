@@ -262,7 +262,9 @@ async function openPlayer(login) {
     const activityEvents = Array.isArray(activity.events) ? activity.events : [];
     const activityTimeline = activityEvents.slice(0, 100).map(event => {
       const source = SOURCE_LABELS[event.source] || event.source;
-      const label = event.kind === "interaction" ? "Публичное сообщение" : "Обнаружен в разделе";
+      const label = event.kind === "interaction"
+        ? (event.source === "mine" ? "Обнаружен среди копающих" : "Публичное сообщение")
+        : "Обнаружен в разделе";
       const time = event.first_seen_at === event.last_seen_at
         ? dateText(event.first_seen_at)
         : `${dateText(event.first_seen_at)} — ${dateText(event.last_seen_at)}`;
@@ -272,9 +274,9 @@ async function openPlayer(login) {
     const activityHtml = `
       <section class="player-activity">
         <div class="player-activity-head"><div><h3>Активность</h3><p>Когда игрок появлялся в общих данных модулей</p></div>
-          <div class="player-activity-estimate"><strong>${escapeHtml(estimatedText)}</strong><small>оценка по публичным сообщениям</small></div>
+          <div class="player-activity-estimate"><strong>${escapeHtml(estimatedText)}</strong><small>оценка по чату и присутствию в шахте</small></div>
         </div>
-        <p class="player-activity-note">Время не равно фактическому времени онлайн: учитываются только промежутки между сообщениями, с разрывами до 30 минут. Наблюдения аукциона и шахты показаны отдельно и не увеличивают оценку.</p>
+        <p class="player-activity-note">Это приблизительная оценка, а не фактическое время онлайн. Учитываются промежутки между публичными сообщениями и повторными обнаружениями игрока в текущем списке копающих шахты, если разрыв не превышает 30 минут. Недельный рейтинг, история этажей, карточки игроков и обнаружения в аукционе в оценку не входят.</p>
         ${activityTimeline ? `<ol class="player-activity-timeline">${activityTimeline}</ol>` : `<div class="muted">Наблюдений пока нет.</div>`}
       </section>`;
     const overview = `
@@ -627,6 +629,7 @@ function renderActivityOverview(data) {
         ${metric("Игроков замечено", numberText(values.active_players ?? 0))}
         ${metric("Активных интервалов", numberText(values.active_windows ?? 0), "уникальные интервалы по 30 минут")}
         ${metric("Публичных сообщений", numberText(values.public_interactions ?? 0))}
+        ${metric("Обнаружений копающих", numberText(values.mine_presence_count ?? 0))}
         ${metric("Наблюдений модулей", numberText(values.observation_buckets ?? 0))}
         ${metric("Разделов-источников", numberText(values.source_count ?? 0))}
       </div>
@@ -636,6 +639,7 @@ function renderActivityOverview(data) {
     { label: "Игрок", render: row => `<button class="text-link" data-player="${escapeHtml(row.login)}">${escapeHtml(row.display_name || row.login)}</button><small class="cell-sub">@${escapeHtml(row.login)}</small>` },
     { label: "Интервалы", render: row => numberText(row.active_windows) },
     { label: "Сообщения", render: row => numberText(row.public_interactions) },
+    { label: "В шахте", render: row => numberText(row.mine_presence_count) },
     { label: "Разделов", render: row => numberText(row.source_count) },
     { label: "Последняя активность", render: row => dateText(row.last_seen_at) },
   ], rows || [], emptyText);
@@ -644,7 +648,7 @@ function renderActivityOverview(data) {
       ${totals(lastDay, "Последние 24 часа", "Сводка по временным интервалам за последние часы")}
       ${totals(lastMonth, "Последние 30 дней", "Сводка по календарным дням в выбранном часовом поясе")}
     </div>
-    <p class="activity-overview-note">Рейтинг сортируется по числу уникальных 30-минутных интервалов, в которых игрок встречался в общих данных. Сообщения чата считаются отдельно как публичные взаимодействия. Обнаружение в аукционе, шахте или другом разделе не доказывает, что игрок всё это время был онлайн.</p>
+    <p class="activity-overview-note">Рейтинг сортируется по числу уникальных 30-минутных интервалов, в которых игрок встречался в общих данных. Публичные сообщения и текущие копающие в шахте учитываются раздельно. Недельный рейтинг шахты, история этажей, карточки и обнаружения в аукционе не считаются подтверждением времени онлайн.</p>
     <div class="chat-charts-grid">
       <section class="panel content-panel chat-chart-panel">
         <div class="panel-head"><div><h2>Игроки по часам</h2><p>Уникальные игроки в каждом часовом интервале · последние 24 часа</p></div><span class="count-chip">24 часа</span></div>
