@@ -286,9 +286,13 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .chat-chart-line { fill: none; stroke: var(--accent-strong); stroke-width: 2.7; stroke-linecap: round; stroke-linejoin: round; }
 .chat-chart-dot { fill: var(--accent); stroke: #172233; stroke-width: 1.5; }
 .chat-ranking-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.activity-page-content { display: grid; gap: 15px; }
+.activity-period-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }
+.activity-metrics { grid-template-columns: repeat(auto-fit,minmax(125px,1fr)); margin: 4px 0 0; }
+.activity-overview-note { margin: -2px 2px 1px; color: var(--muted); font-size: 11px; line-height: 1.55; }
 .chat-message-text { display: block; max-width: min(360px, 100%); overflow-wrap: anywhere; white-space: normal; }
 @media (max-width: 720px) {
-  .chat-ranking-grid, .chat-profile-columns, .chat-charts-grid { grid-template-columns: 1fr; }
+  .chat-ranking-grid, .chat-profile-columns, .chat-charts-grid, .activity-period-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 520px) {
   .profile-source-tabs { margin: 0 -2px; }
