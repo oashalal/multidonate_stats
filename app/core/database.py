@@ -500,7 +500,8 @@ class CoreDatabase:
                 WHERE activity.first_seen_at >= ? AND activity.first_seen_at < ?
                 GROUP BY activity.login
                 ORDER BY active_windows DESC, public_interactions DESC,
-                         observation_buckets DESC, activity.login COLLATE NOCASE
+                         mine_presence_count DESC, observation_buckets DESC,
+                         activity.login COLLATE NOCASE
                 LIMIT ?
                 """,
                 (timestamp(start), timestamp(end), safe_limit),
