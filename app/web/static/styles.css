@@ -280,6 +280,8 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .chat-chart-wrap { min-width: 0; margin: 8px 0 0; }
 .chat-chart-svg { display: block; width: 100%; height: auto; overflow: visible; }
 .chat-chart-grid { stroke: var(--border); stroke-width: 1; }
+.chat-chart-time-grid { stroke: var(--border); stroke-width: 1; stroke-dasharray: 3 4; opacity: .7; }
+.chat-chart-time-tick { stroke: var(--muted); stroke-width: 1; }
 .chat-chart-axis { fill: var(--muted); font-size: 10px; }
 .chat-chart-line { fill: none; stroke: var(--accent-strong); stroke-width: 2.7; stroke-linecap: round; stroke-linejoin: round; }
 .chat-chart-dot { fill: var(--accent); stroke: #172233; stroke-width: 1.5; }
