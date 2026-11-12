@@ -279,6 +279,7 @@ class CoreDatabase:
         # Remove data from the previous account-specific prototype. A single
         # collector session must never become a player's profile in shared stats.
         self._db.execute("DROP TABLE IF EXISTS identity_snapshots")
+        self._db.execute("DELETE FROM player_activity WHERE source='account'")
         self._db.execute("DELETE FROM player_sources WHERE source='account'")
         self._db.execute("DELETE FROM collection_runs WHERE module='account'")
         # Older diagnostics stored raw exception messages. Keep run status but
@@ -398,6 +399,7 @@ class CoreDatabase:
 
     async def purge_player_source(self, source: str) -> None:
         """Remove legacy player links created from a source before its public schema was reviewed."""
+        self.db.execute("DELETE FROM player_activity WHERE source=?", (source,))
         self.db.execute("DELETE FROM player_sources WHERE source=?", (source,))
         self.db.execute(
             "DELETE FROM players WHERE NOT EXISTS (SELECT 1 FROM player_sources s WHERE s.login=players.login)"
