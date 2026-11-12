@@ -3,8 +3,8 @@ const state = {
   modules: [], playersOffset: 0, playersTotal: 0, selectedLogin: null,
   selectedModule: null, search: "", playerTimer: null,
   // Счётчики запросов: ответ устаревшего запроса не должен перезаписать свежий экран.
-  seq: { players: 0, profile: 0, module: 0, auctionSearch: 0, auctionProfile: 0 },
-  auctionItemTimer: null,
+  seq: { players: 0, profile: 0, module: 0, activity: 0, auctionSearch: 0, auctionProfile: 0 },
+  currentPage: "players", auctionItemTimer: null,
 };
 
 const MODULE_LABELS = {
@@ -87,6 +87,7 @@ function table(headers, rows, emptyText = "Пока нет записей.") {
   return `<div class="table-wrap"><table class="data-table"><thead><tr>${headers.map(h => `<th>${escapeHtml(h.label)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${headers.map(h => `<td>${h.render ? h.render(row) : escapeHtml(row[h.key] ?? "—")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 function showPage(id) {
+  state.currentPage = id;
   document.querySelectorAll(".page").forEach(el => el.classList.toggle("active", el.id === `page-${id}`));
   document.querySelectorAll(".nav-item[data-page]").forEach(el => el.classList.toggle("active", el.dataset.page === id));
   document.querySelectorAll(".nav-item[data-module]").forEach(el => el.classList.toggle("active", el.dataset.module === state.selectedModule && id === "module"));
@@ -95,6 +96,11 @@ function bindNavigation() {
   $(".nav-item[data-page='players']").addEventListener("click", () => {
     state.selectedModule = null;
     showPage("players");
+  });
+  $(".nav-item[data-page='activity']").addEventListener("click", () => {
+    state.selectedModule = null;
+    showPage("activity");
+    loadActivity();
   });
 }
 
@@ -125,7 +131,7 @@ async function loadModules() {
     $("#module-nav").querySelectorAll("[data-module]").forEach(button => {
       button.addEventListener("click", () => openModule(button.dataset.module));
     });
-    showPage(state.selectedModule ? "module" : "players");
+    showPage(state.selectedModule ? "module" : state.currentPage || "players");
   } catch {
     $("#module-nav").innerHTML = empty("Разделы пока недоступны.");
   }
@@ -609,6 +615,80 @@ function renderChat(data) {
   `;
 }
 
+function renderActivityOverview(data) {
+  const periods = data.periods || {};
+  const lastDay = periods["24h"] || {};
+  const lastMonth = periods["30d"] || {};
+  const totals = (period, title, description) => {
+    const values = period.totals || {};
+    return `<section class="panel content-panel">
+      <div class="panel-head"><div><h2>${title}</h2><p>${description}</p></div></div>
+      <div class="mini-metrics activity-metrics">
+        ${metric("Игроков замечено", numberText(values.active_players ?? 0))}
+        ${metric("Активных интервалов", numberText(values.active_windows ?? 0), "уникальные интервалы по 30 минут")}
+        ${metric("Публичных сообщений", numberText(values.public_interactions ?? 0))}
+        ${metric("Наблюдений модулей", numberText(values.observation_buckets ?? 0))}
+        ${metric("Разделов-источников", numberText(values.source_count ?? 0))}
+      </div>
+    </section>`;
+  };
+  const ranking = (rows, emptyText) => table([
+    { label: "Игрок", render: row => `<button class="text-link" data-player="${escapeHtml(row.login)}">${escapeHtml(row.display_name || row.login)}</button><small class="cell-sub">@${escapeHtml(row.login)}</small>` },
+    { label: "Интервалы", render: row => numberText(row.active_windows) },
+    { label: "Сообщения", render: row => numberText(row.public_interactions) },
+    { label: "Разделов", render: row => numberText(row.source_count) },
+    { label: "Последняя активность", render: row => dateText(row.last_seen_at) },
+  ], rows || [], emptyText);
+  return `
+    <div class="activity-period-grid">
+      ${totals(lastDay, "Последние 24 часа", "Сводка по временным интервалам за последние часы")}
+      ${totals(lastMonth, "Последние 30 дней", "Сводка по календарным дням в выбранном часовом поясе")}
+    </div>
+    <p class="activity-overview-note">Рейтинг сортируется по числу уникальных 30-минутных интервалов, в которых игрок встречался в общих данных. Сообщения чата считаются отдельно как публичные взаимодействия. Обнаружение в аукционе, шахте или другом разделе не доказывает, что игрок всё это время был онлайн.</p>
+    <div class="chat-charts-grid">
+      <section class="panel content-panel chat-chart-panel">
+        <div class="panel-head"><div><h2>Игроки по часам</h2><p>Уникальные игроки в каждом часовом интервале · последние 24 часа</p></div><span class="count-chip">24 часа</span></div>
+        ${renderActivityChart(lastDay.timeline, "hour", "active_players", "Число замеченных игроков")}
+      </section>
+      <section class="panel content-panel chat-chart-panel">
+        <div class="panel-head"><div><h2>Игроки по дням</h2><p>Уникальные игроки в каждом календарном дне · последние 30 дней</p></div><span class="count-chip">30 дней</span></div>
+        ${renderActivityChart(lastMonth.timeline, "day", "active_players", "Число замеченных игроков")}
+      </section>
+    </div>
+    <div class="chat-ranking-grid">
+      <section class="panel content-panel">
+        <div class="panel-head"><div><h2>Самые активные · 24 часа</h2><p>По числу уникальных получасовых интервалов</p></div></div>
+        ${ranking(lastDay.top_players, "За последние 24 часа игроков пока не обнаружено.")}
+      </section>
+      <section class="panel content-panel">
+        <div class="panel-head"><div><h2>Самые активные · 30 дней</h2><p>По числу уникальных получасовых интервалов</p></div></div>
+        ${ranking(lastMonth.top_players, "За последние 30 дней игроков пока не обнаружено.")}
+      </section>
+    </div>
+  `;
+}
+
+async function loadActivity() {
+  const container = $("#activity-overview");
+  const seq = ++state.seq.activity;
+  container.innerHTML = `<div class="empty">Обновляем сводную активность…</div>`;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  try {
+    const data = await api(`/api/activity?limit=15&tz=${encodeURIComponent(tz)}`);
+    if (seq !== state.seq.activity) return;
+    container.innerHTML = renderActivityOverview(data);
+    container.querySelectorAll("[data-player]").forEach(button => {
+      button.addEventListener("click", () => {
+        const login = button.dataset.player;
+        showPage("players");
+        loadPlayers().then(() => openPlayer(login));
+      });
+    });
+  } catch {
+    if (seq !== state.seq.activity) return;
+    container.innerHTML = empty("Не удалось загрузить активность", "Попробуйте обновить данные.");
+  }
+}
 function renderGenericModule(moduleId, data) {
   if (moduleId === "arena") return `<section class="panel content-panel">${empty("Статистика арены пока недоступна", "Когда появятся общие результаты боёв, здесь будут показаны матчи и достижения игроков.")}</section>`;
   if (moduleId === "crafts") return `<section class="panel content-panel">${empty("Статистика ремёсел появится позже", "Здесь появятся общие сведения о создании предметов и мастерах.")}</section>`;
@@ -669,8 +749,10 @@ function bindControls() {
     await Promise.all([loadStatus(), loadModules(), loadPlayers()]);
     if (state.selectedLogin) await openPlayer(state.selectedLogin);
     if (state.selectedModule) await loadModuleData(state.selectedModule);
+    if (state.currentPage === "activity") await loadActivity();
   });
   $("#module-reload").addEventListener("click", () => state.selectedModule && loadModuleData(state.selectedModule));
+  $("#activity-reload").addEventListener("click", () => loadActivity());
   $("#players-more").addEventListener("click", () => loadPlayers(false));
   $("#player-search").addEventListener("input", event => {
     state.search = event.target.value;
