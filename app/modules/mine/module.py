@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.core.config import settings
 from app.core.module import BaseModule
-from app.core.utils import is_number, json_dumps, payload_hash, utc_now, valid_login
+from app.core.utils import activity_windows, is_number, json_dumps, payload_hash, utc_now, valid_login
 
 
 class MineModule(BaseModule):
@@ -35,6 +36,9 @@ class MineModule(BaseModule):
     PUBLIC_GEAR_FIELDS = {"w", "wr", "wg", "s", "sr", "a", "ar", "am", "h", "hr", "t", "tr"}
     PUBLIC_LOOK_FIELDS = {"shape", "eyes", "mouth", "hat", "aura", "color", "acc", "blush"}
     PUBLIC_AWARD_FIELDS = {"id", "n", "d", "i", "t"}
+    # Append-only gauge history. Global observations stay deduplicated by payload
+    # hash, so they cannot reconstruct how many people were digging over time.
+    ACTIVITY_RETENTION_DAYS = 45
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -73,6 +77,18 @@ class MineModule(BaseModule):
             );
             CREATE INDEX IF NOT EXISTS idx_mine_global_time
                 ON mine_global_observations(context, observed_at DESC);
+
+            CREATE TABLE IF NOT EXISTS mine_activity_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                context TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                players_here INTEGER,
+                players_digging INTEGER,
+                players_walking INTEGER,
+                activity_minutes INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS idx_mine_activity_time
+                ON mine_activity_samples(context, observed_at);
 
             CREATE TABLE IF NOT EXISTS mine_floor_observations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -422,7 +438,69 @@ class MineModule(BaseModule):
              floor.get("gem"), floor.get("n"), floor.get("rec"),
              floor.get("working"), digest, json_dumps(data)),
         )
+        # hw is the whole-mine "currently digging" counter (mine.js cnt()).
+        # If the board omits it, fall back to the current floor's working count,
+        # which is the same fallback the game client uses.
+        digging = data.get("hw")
+        if not is_number(digging):
+            digging = floor.get("working")
+        db.execute(
+            """INSERT INTO mine_activity_samples
+               (context,observed_at,players_here,players_digging,players_walking,activity_minutes)
+               VALUES(?,?,?,?,?,?)""",
+            (
+                settings.mine_context,
+                now,
+                self._optional_count(data.get("here")),
+                self._optional_count(digging),
+                self._optional_count(data.get("hg")),
+                self._optional_count(data.get("hm")),
+            ),
+        )
+        cutoff = (
+            datetime.now(timezone.utc) - timedelta(days=self.ACTIVITY_RETENTION_DAYS)
+        ).isoformat(timespec="milliseconds")
+        db.execute("DELETE FROM mine_activity_samples WHERE observed_at < ?", (cutoff,))
         db.commit()
+
+    @staticmethod
+    def _optional_count(value: Any) -> int | None:
+        if not is_number(value):
+            return None
+        number = int(value)
+        return number if number >= 0 else None
+
+    def _max_diggers(
+        self,
+        db,
+        buckets: list[tuple[str, datetime, datetime]],
+    ) -> dict[str, int | None]:
+        """Maximum simultaneous diggers in each bucket; None when unobserved."""
+        if not buckets:
+            return {}
+        query = " UNION ALL ".join(
+            """
+            SELECT ? AS bucket, MAX(players_digging) AS diggers, COUNT(players_digging) AS samples
+            FROM mine_activity_samples
+            WHERE context=? AND observed_at >= ? AND observed_at < ?
+            """.strip()
+            for _ in buckets
+        )
+        params: list[str] = []
+        for label, start, end in buckets:
+            params.extend((
+                label,
+                settings.mine_context,
+                start.astimezone(timezone.utc).isoformat(timespec="milliseconds"),
+                end.astimezone(timezone.utc).isoformat(timespec="milliseconds"),
+            ))
+        rows = db.execute(query, params).fetchall()
+        result: dict[str, int | None] = {}
+        for row in rows:
+            samples = int(row["samples"] or 0)
+            diggers = row["diggers"]
+            result[str(row["bucket"])] = int(diggers) if samples and diggers is not None else None
+        return result
 
     @staticmethod
     def _floor_key(floor: dict[str, Any]) -> str:
@@ -587,8 +665,20 @@ class MineModule(BaseModule):
         db.commit()
         await self.ctx.core_db.add_players(known, self.module_id)
 
-    async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
+    async def normalized_view(self, limit: int = 30, timezone_name: str = "UTC") -> dict[str, Any]:
         db = self.db.db
+        zone = ZoneInfo(timezone_name)
+        daily_buckets, hourly_buckets = activity_windows(datetime.now(zone))
+        by_day = self._max_diggers(db, daily_buckets)
+        by_hour = self._max_diggers(db, hourly_buckets)
+        digging_timeline = [
+            {"date": label, "diggers": by_day.get(label)}
+            for label, _, _ in daily_buckets
+        ]
+        digging_hourly_timeline = [
+            {"hour": label, "diggers": by_hour.get(label)}
+            for label, _, _ in hourly_buckets
+        ]
         latest = db.execute(
             "SELECT * FROM mine_global_observations WHERE context=? ORDER BY observed_at DESC LIMIT 1",
             (settings.mine_context,),
@@ -684,6 +774,8 @@ class MineModule(BaseModule):
             "global": global_view, "floor": floor_view,
             "leaderboard": top, "players": players,
             "current_floor_contributors": contributors,
+            "digging_timeline": digging_timeline,
+            "digging_hourly_timeline": digging_hourly_timeline,
         }
 
     @staticmethod

@@ -59,7 +59,7 @@ async def module_normalized(
     tz: str = Query("UTC", max_length=64),
 ):
     module = _module_or_404(request, module_id)
-    if module_id == "chat":
+    if module_id in {"chat", "mine"}:
         try:
             ZoneInfo(tz)
         except (ZoneInfoNotFoundError, ValueError):

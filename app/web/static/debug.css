@@ -12,7 +12,7 @@ h1 { margin:5px 0 4px; font-size:clamp(25px,4vw,34px); letter-spacing:-.035em; }
 p { margin:4px 0 0; color:var(--muted); }
 form { display:grid; gap:10px; margin:23px 0 12px; }
 label { color:#b8c6d8; font-size:12px; }
-input,select { width:100%; min-height:43px; border:1px solid var(--line); border-radius:9px; outline:0; padding:0 12px; color:var(--text); background:#0d1520; }
+input,select { width:100%; min-height:43px; border:1px solid var(--line); border-radius:9px; outline:0; padding:0 12px; color:var(--text); background:#0d1520; font-size:16px; }
 input:focus,select:focus { border-color:var(--accent); }
 .error { color:var(--red); font-size:12px; min-height:18px; margin:8px 0; }
 .back-link { font-size:12px; }
