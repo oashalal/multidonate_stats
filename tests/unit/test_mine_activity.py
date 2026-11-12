@@ -133,6 +133,44 @@ class MineActivityTests(unittest.TestCase):
         self.module = MineModule(ModuleContext(api=None, core_db=self.core, data_dir=self.root / "modules"))
         asyncio.run(self.module.initialize())
 
+    def test_current_diggers_contribute_to_estimated_activity_but_leaderboards_do_not(self):
+        floor = {
+            "seed": "mine-seed",
+            "n": 7,
+            "dg": {"12": ["miner"]},
+            "top": [["weekly", 120]],
+            "hist": [{"floor": 6, "top": [["historical", 80]]}],
+        }
+        timestamps = [
+            "2026-11-12T10:00:00.000+00:00",
+            "2026-11-12T10:05:00.000+00:00",
+        ]
+
+        with patch("app.modules.mine.module.utc_now", side_effect=timestamps):
+            asyncio.run(self.module._save_floor(floor, {}))
+            asyncio.run(self.module._save_floor(floor, {}))
+
+        miner = asyncio.run(self.core.get_player_activity("miner"))
+        self.assertEqual(miner["mine_presence_count"], 2)
+        self.assertEqual(miner["public_message_count"], 0)
+        self.assertEqual(miner["interaction_count"], 2)
+        self.assertEqual(miner["estimated_playtime_minutes"], 5)
+        mine_events = [
+            row for row in miner["events"]
+            if row["source"] == "mine" and row["kind"] == "interaction"
+        ]
+        self.assertEqual(len(mine_events), 1)
+        self.assertEqual(mine_events[0]["seen_count"], 2)
+        self.assertEqual(mine_events[0]["first_seen_at"], timestamps[0])
+        self.assertEqual(mine_events[0]["last_seen_at"], timestamps[1])
+
+        weekly = asyncio.run(self.core.get_player_activity("weekly"))
+        historical = asyncio.run(self.core.get_player_activity("historical"))
+        self.assertIsNone(weekly["estimated_playtime_minutes"])
+        self.assertIsNone(historical["estimated_playtime_minutes"])
+        self.assertTrue(all(row["kind"] == "observation" for row in weekly["events"]))
+        self.assertTrue(all(row["kind"] == "observation" for row in historical["events"]))
+
     def test_mine_normalized_api_validates_timezone(self):
         class Registry:
             def all(inner_self):
