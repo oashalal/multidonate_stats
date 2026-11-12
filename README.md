@@ -183,11 +183,14 @@ HTTP-метрики хранятся только в памяти текущег
     python -m compileall -q app main.py tests
     node --check app/web/static/app.js
     node --check app/web/static/auction-items.js
+    node --check app/web/static/activity-chart-utils.js
     node --check app/web/static/debug.js
+    node --test tests/frontend/*.test.js
     pytest -q --cov=app --cov=main --cov-report=term-missing
 
 Тесты включают:
-- изолированные unit-тесты в tests/unit/;
+- unit-тесты frontend-вспомогательных функций на встроенном Node.js test runner (`tests/frontend/`);
+- изолированные Python unit-тесты в tests/unit/;
 - интеграционные и регрессионные тесты в tests/test_*.py с временными SQLite-базами и mock HTTP-ответами.
 
 GitHub Actions workflow Tests запускается на push в main, pull request в main, вручную и как reusable workflow. Он выполняет компиляцию Python, проверку синтаксиса frontend JavaScript и весь pytest-набор. Минимальный порог покрытия — 70% (pyproject.toml).

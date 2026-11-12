@@ -65,7 +65,9 @@
     python -m compileall -q app main.py tests
     node --check app/web/static/app.js
     node --check app/web/static/auction-items.js
+    node --check app/web/static/activity-chart-utils.js
     node --check app/web/static/debug.js
+    node --test tests/frontend/*.test.js
     pytest -q --cov=app --cov=main --cov-report=term-missing
 
 Требования:
