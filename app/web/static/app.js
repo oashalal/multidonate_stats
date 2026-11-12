@@ -501,16 +501,31 @@ function renderActivityChart(points, mode = "day", valueKey = "messages", subjec
   }).map(point =>
     `<circle class="chat-chart-dot" cx="${point.x}" cy="${point.y}" r="3.5"><title>${escapeHtml(label(point.label))}: ${escapeHtml(numberText(point.value))}</title></circle>`
   ).join("");
-  const first = coords[0]?.label;
-  const last = coords[coords.length - 1]?.label;
+  const tickIndices = window.activityChartUtils.getTimeTickIndices(coords.length, 6);
+  const axisLabel = value => {
+    if (mode !== "hour") return label(value);
+    const parsedHour = new Date(value);
+    return Number.isNaN(parsedHour.getTime())
+      ? String(value)
+      : parsedHour.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  };
+  const timeGrid = tickIndices.slice(1, -1).map(index => {
+    const x = coords[index].x;
+    return `<line x1="${x}" y1="${top}" x2="${x}" y2="${height - bottom}" class="chat-chart-time-grid"/>`;
+  }).join("");
+  const timeLabels = tickIndices.map((index, tickPosition) => {
+    const point = coords[index];
+    const anchor = tickPosition === 0 ? "start" : tickPosition === tickIndices.length - 1 ? "end" : "middle";
+    return `<line x1="${point.x}" y1="${height - bottom}" x2="${point.x}" y2="${height - bottom + 5}" class="chat-chart-time-tick"/><text x="${point.x}" y="${height - 7}" text-anchor="${anchor}" class="chat-chart-axis">${escapeHtml(axisLabel(point.label))}</text>`;
+  }).join("");
   const period = mode === "hour" ? "по часам за последние 24 часа" : "по дням за последние 30 дней";
   return `<div class="chat-chart-wrap">
     <svg class="chat-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(subject)} ${period}">
       ${grid}
+      ${timeGrid}
       ${lines}
       ${dots}
-      <text x="${left}" y="${height - 7}" class="chat-chart-axis">${escapeHtml(label(first))}</text>
-      <text x="${width - right}" y="${height - 7}" text-anchor="end" class="chat-chart-axis">${escapeHtml(label(last))}</text>
+      ${timeLabels}
     </svg>
   </div>`;
 }
