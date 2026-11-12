@@ -80,7 +80,7 @@ class PlayerActivityTests(unittest.TestCase):
             ("alice", "2026-11-12T12:25:00+00:00"),
         ], "chat"))
         asyncio.run(self.core.record_player_activity([
-            ("alice", "2026-11-12T12:30:00+00:00"),
+            ("alice", "2026-11-12T12:26:00+00:00"),
         ], "mine"))
         asyncio.run(self.core.upsert_player(
             "bob", "mine", "Bob", "2026-11-10T10:00:00+00:00"
