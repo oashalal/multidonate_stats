@@ -239,6 +239,7 @@ class ChatModule(BaseModule):
 
             completed_rooms += 1
             names: dict[str, str | None] = {}
+            activity_observations: list[tuple[str, str]] = []
             db = self.db.db
             now = utc_now()
             for raw_message in messages:
@@ -282,6 +283,7 @@ class ChatModule(BaseModule):
                     ],
                 )
                 names[normalized["sender_login"]] = normalized["display_name"]
+                activity_observations.append((normalized["sender_login"], normalized["sent_at"] or now))
 
             deletions = payload.get("chatDel", [])
             if isinstance(deletions, list):
@@ -303,7 +305,11 @@ class ChatModule(BaseModule):
                 )
             db.commit()
             if names:
-                await self.ctx.core_db.add_players(names, self.module_id)
+                await self.ctx.core_db.add_players(names, self.module_id, record_activity=False)
+            if activity_observations:
+                await self.ctx.core_db.record_player_activity(
+                    activity_observations, self.module_id, kind="interaction"
+                )
             await self._enforce_db_limit()
 
         # Частичный сбой одной комнаты не должен блокировать сбор второй.

@@ -92,6 +92,10 @@ class ChatModuleTests(unittest.TestCase):
         self.assertIsNotNone(asyncio.run(self.core.get_player("alpha")))
         self.assertIsNotNone(asyncio.run(self.core.get_player("beta")))
         self.assertIsNotNone(asyncio.run(self.core.get_player("delta")))
+        chat_activity = asyncio.run(self.core.get_player_activity("alpha"))
+        self.assertGreaterEqual(chat_activity["interaction_count"], 1)
+        self.assertTrue(any(event["source"] == "chat" and event["kind"] == "interaction"
+                            for event in chat_activity["events"]))
         self.assertIsNone(asyncio.run(self.core.get_player("unknown")))
         self.assertIsNone(asyncio.run(self.core.get_player("gamma")))
 

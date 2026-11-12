@@ -246,10 +246,36 @@ async function openPlayer(login) {
     const sourceTags = (player.sources || []).map(source =>
       `<span class="tag">${escapeHtml(SOURCE_LABELS[source.source] || source.source)}</span>`
     ).join("");
+    const activity = result.activity || {};
+    const estimatedMinutes = activity.estimated_playtime_minutes;
+    const estimatedText = estimatedMinutes == null
+      ? "Недостаточно данных"
+      : estimatedMinutes < 60
+        ? `${numberText(estimatedMinutes)} мин`
+        : `${Math.floor(estimatedMinutes / 60)} ч ${estimatedMinutes % 60} мин`;
+    const activityEvents = Array.isArray(activity.events) ? activity.events : [];
+    const activityTimeline = activityEvents.slice(0, 100).map(event => {
+      const source = SOURCE_LABELS[event.source] || event.source;
+      const label = event.kind === "interaction" ? "Публичное сообщение" : "Обнаружен в разделе";
+      const time = event.first_seen_at === event.last_seen_at
+        ? dateText(event.first_seen_at)
+        : `${dateText(event.first_seen_at)} — ${dateText(event.last_seen_at)}`;
+      const count = Number(event.seen_count) > 1 ? ` · ${numberText(event.seen_count)} наблюдений` : "";
+      return `<li class="player-activity-event"><span class="player-activity-marker"></span><div><strong>${escapeHtml(label)} · ${escapeHtml(source)}</strong><small>${escapeHtml(time)}${escapeHtml(count)}</small></div></li>`;
+    }).join("");
+    const activityHtml = `
+      <section class="player-activity">
+        <div class="player-activity-head"><div><h3>Активность</h3><p>Когда игрок появлялся в общих данных модулей</p></div>
+          <div class="player-activity-estimate"><strong>${escapeHtml(estimatedText)}</strong><small>оценка по публичным сообщениям</small></div>
+        </div>
+        <p class="player-activity-note">Время не равно фактическому времени онлайн: учитываются только промежутки между сообщениями, с разрывами до 30 минут. Наблюдения аукциона и шахты показаны отдельно и не увеличивают оценку.</p>
+        ${activityTimeline ? `<ol class="player-activity-timeline">${activityTimeline}</ol>` : `<div class="muted">Наблюдений пока нет.</div>`}
+      </section>`;
     const overview = `
       <div class="profile-overview">
         <div class="profile-meta"><span>Впервые замечен: <b>${escapeHtml(dateText(player.first_seen_at))}</b></span><span>Последняя активность: <b>${escapeHtml(dateText(player.last_seen_at))}</b></span></div>
         <div class="profile-sources">${sourceTags || `<span class="muted">Пока нет дополнительных данных.</span>`}</div>
+        ${activityHtml}
       </div>`;
     const tabs = [{ id: "overview", label: "Обзор", content: overview }];
     if (moduleSections.auction?.available) tabs.push({ id: "auction", label: "Аукцион", content: renderAuctionProfile(moduleSections.auction) });

@@ -124,4 +124,5 @@ async def player_profile(request: Request, login: str):
         except Exception as exc:  # noqa: BLE001 - one broken section must not hide the rest
             log.error("Профиль игрока: раздел %s недоступен (%s)", module.module_id, type(exc).__name__)
             sections[module.module_id] = {"available": False, "error": True}
-    return {"player": player, "modules": sections}
+    activity = await request.app.state.core_db.get_player_activity(normalized)
+    return {"player": player, "modules": sections, "activity": activity}
