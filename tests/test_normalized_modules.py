@@ -197,6 +197,38 @@ class NormalizedModuleTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_auction_player_profile_estimates_revenue_from_disappeared_lots(self):
+        async def run():
+            ctx, _ = self.context({})
+            auction = AuctionModule(ctx)
+            await auction.initialize()
+            try:
+                seller_lots = [
+                    {"id": "income-a", "s": "seller_income", "i": "sword", "n": 2, "p": 120},
+                    {"id": "income-b", "s": "seller_income", "i": "sword", "n": 3, "p": 75},
+                    {"id": "income-c", "s": "seller_income", "i": "sword", "n": 1},
+                ]
+                other_seller_lot = {"id": "income-other", "s": "other_seller", "i": "sword", "n": 8, "p": 900}
+                await auction._ingest_auction({"lots": seller_lots + [other_seller_lot]})
+
+                # Only B and C disappear. Price is the whole lot's price, not a unit price.
+                await auction._ingest_auction({"lots": [seller_lots[0], other_seller_lot]})
+                partial = await auction.player_profile("seller_income")
+                self.assertEqual(partial["stats"]["disappeared_lots"], 2)
+                self.assertEqual(partial["stats"]["priced_disappeared_lots"], 1)
+                self.assertEqual(partial["stats"]["estimated_gross_revenue"], 75)
+
+                # A then disappears too; another seller's lot must not affect this profile.
+                await auction._ingest_auction({"lots": [other_seller_lot]})
+                complete = await auction.player_profile("seller_income")
+                self.assertEqual(complete["stats"]["disappeared_lots"], 3)
+                self.assertEqual(complete["stats"]["priced_disappeared_lots"], 2)
+                self.assertEqual(complete["stats"]["estimated_gross_revenue"], 195)
+            finally:
+                await auction.close()
+
+        asyncio.run(run())
+
     def test_city_flattens_store_items_and_location_snapshots(self):
         async def run():
             await self.core.upsert_player("visitor_only", "city")
