@@ -107,6 +107,23 @@ class AuctionModule(BaseModule):
             );
             CREATE INDEX IF NOT EXISTS idx_auction_item_samples_item_time
                 ON auction_item_samples(item_id, id);
+            CREATE TABLE IF NOT EXISTS auction_item_enhancement_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id TEXT NOT NULL,
+                enhancement_key TEXT NOT NULL,
+                enhancement INTEGER,
+                sample_hash TEXT NOT NULL,
+                active_lots INTEGER NOT NULL,
+                total_quantity INTEGER NOT NULL,
+                average_price REAL,
+                min_price REAL,
+                max_price REAL,
+                observed_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                seen_count INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX IF NOT EXISTS idx_auction_enh_samples_item_level_time
+                ON auction_item_enhancement_samples(item_id, enhancement_key, id);
             CREATE TABLE IF NOT EXISTS auction_config (
                 singleton_id INTEGER PRIMARY KEY CHECK(singleton_id=1),
                 enabled INTEGER,
@@ -350,6 +367,7 @@ class AuctionModule(BaseModule):
 
             await self.ctx.core_db.add_players(sellers, self.module_id)
             self._record_item_samples(affected_item_ids, now)
+            self._record_item_enhancement_samples(affected_item_ids, now)
 
         # hist points are positional arrays. The site's auction.js reads r[0] as the
         # sale price and r[1] as the item enhancement level (see usual()); the other two
@@ -444,24 +462,101 @@ class AuctionModule(BaseModule):
                  observed_at, observed_at),
             )
 
+    def _record_item_enhancement_samples(self, item_ids: set[str], observed_at: str) -> None:
+        """Store one deduplicated price sample per item and enhancement level."""
+        db = self.db.db
+        for item_id in sorted(item_ids):
+            existing_keys = {
+                str(row["enhancement_key"])
+                for row in db.execute(
+                    "SELECT DISTINCT enhancement_key FROM auction_item_enhancement_samples WHERE item_id=?",
+                    (item_id,),
+                ).fetchall()
+            }
+            current_levels = db.execute(
+                """SELECT DISTINCT enhancement FROM auction_lots_current
+                   WHERE item_id=? AND active=1""",
+                (item_id,),
+            ).fetchall()
+            current_keys = {
+                str(int(row["enhancement"])) if row["enhancement"] is not None else "unknown"
+                for row in current_levels
+            }
+
+            # Also sample previous levels after their final lot disappears, so the
+            # history does not leave an expired position looking active.
+            for enhancement_key in sorted(existing_keys | current_keys):
+                enhancement = None if enhancement_key == "unknown" else int(enhancement_key)
+                current = db.execute(
+                    """SELECT COUNT(*) AS lot_count,
+                              COALESCE(SUM(COALESCE(quantity,1)),0) AS total_quantity,
+                              SUM(CASE WHEN price IS NOT NULL THEN CAST(price AS REAL) ELSE 0 END)
+                                / NULLIF(SUM(CASE WHEN price IS NOT NULL
+                                                  THEN COALESCE(NULLIF(quantity,0),1) ELSE 0 END),0)
+                                AS average_price,
+                              MIN(CASE WHEN price IS NOT NULL
+                                       THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS min_price,
+                              MAX(CASE WHEN price IS NOT NULL
+                                       THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS max_price
+                       FROM auction_lots_current
+                       WHERE item_id=? AND active=1 AND enhancement IS ?""",
+                    (item_id, enhancement),
+                ).fetchone()
+
+                sample = {
+                    "active_lots": int(current["lot_count"] or 0),
+                    "total_quantity": int(current["total_quantity"] or 0),
+                    "average_price": (
+                        round(float(current["average_price"]), 2)
+                        if current["average_price"] is not None else None
+                    ),
+                    "min_price": current["min_price"],
+                    "max_price": current["max_price"],
+                }
+                digest = payload_hash(sample)
+                previous = db.execute(
+                    """SELECT id,sample_hash FROM auction_item_enhancement_samples
+                       WHERE item_id=? AND enhancement_key=? ORDER BY id DESC LIMIT 1""",
+                    (item_id, enhancement_key),
+                ).fetchone()
+                if previous and previous["sample_hash"] == digest:
+                    db.execute(
+                        """UPDATE auction_item_enhancement_samples
+                           SET last_seen_at=?,seen_count=seen_count+1 WHERE id=?""",
+                        (observed_at, previous["id"]),
+                    )
+                    continue
+
+                db.execute(
+                    """INSERT INTO auction_item_enhancement_samples
+                       (item_id,enhancement_key,enhancement,sample_hash,active_lots,total_quantity,
+                        average_price,min_price,max_price,observed_at,last_seen_at,seen_count)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,1)""",
+                    (
+                        item_id, enhancement_key, enhancement, digest,
+                        sample["active_lots"], sample["total_quantity"], sample["average_price"],
+                        sample["min_price"], sample["max_price"], observed_at, observed_at,
+                    ),
+                )
+
     @staticmethod
     def _build_price_movement_rankings(
         rows: list[Any], min_points: int = 3, limit: int = 5
     ) -> dict[str, Any]:
-        """Build percentage movers from the oldest/newest observed price point per enhancement."""
-        grouped: dict[tuple[str, int | float | None], dict[str, Any]] = {}
+        """Rank active item/enhancement positions using the same samples as item profiles."""
+        grouped: dict[tuple[str, str], dict[str, Any]] = {}
         for row in rows:
             item_id = str(row["item_id"] or "").strip()
+            enhancement_key = str(row["enhancement_key"] or "unknown")
             edge = row["edge"]
             if not item_id or edge not in {"first", "last"}:
                 continue
             try:
-                price = float(row["price"])
-                observed_at_ms = int(row["observed_at_ms"])
+                price = float(row["average_price"])
                 point_count = int(row["point_count"])
             except (TypeError, ValueError, OverflowError):
                 continue
-            if not math.isfinite(price) or price <= 0 or observed_at_ms <= 0:
+            if not math.isfinite(price) or price <= 0:
                 continue
 
             raw_enhancement = row["enhancement"]
@@ -469,32 +564,30 @@ class AuctionModule(BaseModule):
                 enhancement = None
             else:
                 try:
-                    numeric_enhancement = float(raw_enhancement)
+                    enhancement = int(raw_enhancement)
                 except (TypeError, ValueError, OverflowError):
                     continue
-                if not math.isfinite(numeric_enhancement) or numeric_enhancement < 0:
+                if enhancement < 0:
                     continue
-                enhancement = (
-                    int(numeric_enhancement)
-                    if numeric_enhancement.is_integer()
-                    else numeric_enhancement
-                )
 
-            key = (item_id, enhancement)
-            group = grouped.setdefault(key, {
+            group = grouped.setdefault((item_id, enhancement_key), {
                 "item_id": item_id,
                 "item_name": str(row["item_name"] or item_id),
                 "slot": row["slot"],
                 "rarity": row["rarity"],
                 "enhancement": enhancement,
+                "enhancement_key": enhancement_key,
                 "point_count": point_count,
                 "first": None,
                 "last": None,
             })
             group["point_count"] = max(group["point_count"], point_count)
             group[edge] = {
-                "price": price,
-                "observed_at_ms": observed_at_ms,
+                "average_price": price,
+                "min_price": row["min_price"],
+                "max_price": row["max_price"],
+                "active_lots": int(row["active_lots"] or 0),
+                "observed_at": row["observed_at"],
             }
 
         increased: list[dict[str, Any]] = []
@@ -504,7 +597,7 @@ class AuctionModule(BaseModule):
             last = group["last"]
             if group["point_count"] < min_points or first is None or last is None:
                 continue
-            delta = last["price"] - first["price"]
+            delta = last["average_price"] - first["average_price"]
             if abs(delta) < 1e-12:
                 continue
             movement = {
@@ -513,18 +606,22 @@ class AuctionModule(BaseModule):
                 "slot": group["slot"],
                 "rarity": group["rarity"],
                 "enhancement": group["enhancement"],
-                "first_price": round(first["price"], 2),
-                "last_price": round(last["price"], 2),
+                "enhancement_key": group["enhancement_key"],
+                "first_price": round(first["average_price"], 2),
+                "last_price": round(last["average_price"], 2),
                 "change_absolute": round(delta, 2),
-                "change_percent": round(delta / first["price"] * 100, 2),
+                "change_percent": round(delta / first["average_price"] * 100, 2),
+                "min_price": last["min_price"],
+                "max_price": last["max_price"],
+                "active_lots": last["active_lots"],
                 "point_count": group["point_count"],
-                "first_observed_at_ms": first["observed_at_ms"],
-                "last_observed_at_ms": last["observed_at_ms"],
+                "first_observed_at": first["observed_at"],
+                "last_observed_at": last["observed_at"],
             }
             (increased if delta > 0 else decreased).append(movement)
 
         stable_name = lambda row: (
-            row["item_name"].casefold(), row["item_id"], str(row["enhancement"])
+            row["item_name"].casefold(), row["item_id"], row["enhancement_key"]
         )
         increased.sort(key=lambda row: (
             -row["change_percent"], -row["change_absolute"], *stable_name(row)
@@ -624,11 +721,30 @@ class AuctionModule(BaseModule):
         average = round(weighted_level / known_lots, 2) if known_lots else None
         return average, has_enhancement
 
-    async def item_profile(self, item_id: str, history_limit: int = 1000) -> dict[str, Any]:
-        """Return current marketplace aggregates and collector-observed history for one item."""
+    async def item_profile(
+        self,
+        item_id: str,
+        history_limit: int = 1000,
+        enhancement_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Return current aggregates and matching history, optionally for one enhancement."""
         normalized_id = str(item_id or "").strip()
         if not normalized_id or len(normalized_id) > 160:
             return {"available": False, "item": None, "current": {}, "history": []}
+
+        enhancement_selected = enhancement_key is not None
+        selected_enhancement: int | None = None
+        if enhancement_selected:
+            if enhancement_key == "unknown":
+                selected_enhancement = None
+            else:
+                try:
+                    selected_enhancement = int(str(enhancement_key))
+                except (TypeError, ValueError, OverflowError):
+                    return {"available": False, "item": None, "current": {}, "history": []}
+                if selected_enhancement < 0:
+                    return {"available": False, "item": None, "current": {}, "history": []}
+                enhancement_key = str(selected_enhancement)
 
         db = self.db.db
         seen = db.execute(
@@ -650,65 +766,103 @@ class AuctionModule(BaseModule):
         except (ValueError, TypeError):
             item["stats"] = None
 
-        current_row = db.execute(
-            """SELECT COUNT(*) AS lot_count,
-                      COALESCE(SUM(COALESCE(quantity,1)),0) AS total_quantity,
-                          SUM(CASE WHEN price IS NOT NULL THEN CAST(price AS REAL) ELSE 0 END)
-                            / NULLIF(SUM(CASE WHEN price IS NOT NULL THEN COALESCE(NULLIF(quantity, 0), 1) ELSE 0 END), 0)
-                            AS average_price,
-                          MIN(CASE WHEN price IS NOT NULL
-                                   THEN CAST(price AS REAL) / COALESCE(NULLIF(quantity, 0), 1) END) AS min_price,
-                          MAX(CASE WHEN price IS NOT NULL
-                                   THEN CAST(price AS REAL) / COALESCE(NULLIF(quantity, 0), 1) END) AS max_price
-               FROM auction_lots_current WHERE item_id=? AND active=1""",
-            (normalized_id,),
-        ).fetchone()
-        enhancement_rows = db.execute(
-            """SELECT enhancement,COUNT(*) AS lot_count
-               FROM auction_lots_current WHERE item_id=? AND active=1
-               GROUP BY enhancement ORDER BY enhancement IS NULL,enhancement""",
-            (normalized_id,),
-        ).fetchall()
+        current_sql = """SELECT COUNT(*) AS lot_count,
+                                COALESCE(SUM(COALESCE(quantity,1)),0) AS total_quantity,
+                                SUM(CASE WHEN price IS NOT NULL THEN CAST(price AS REAL) ELSE 0 END)
+                                  / NULLIF(SUM(CASE WHEN price IS NOT NULL
+                                                    THEN COALESCE(NULLIF(quantity,0),1) ELSE 0 END),0)
+                                  AS average_price,
+                                MIN(CASE WHEN price IS NOT NULL
+                                         THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS min_price,
+                                MAX(CASE WHEN price IS NOT NULL
+                                         THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS max_price
+                         FROM auction_lots_current WHERE item_id=? AND active=1"""
+        current_params: list[Any] = [normalized_id]
+        if enhancement_selected:
+            current_sql += " AND enhancement IS ?"
+            current_params.append(selected_enhancement)
+        current_row = db.execute(current_sql, current_params).fetchone()
+
+        if enhancement_selected:
+            enhancement_rows = db.execute(
+                """SELECT enhancement,COUNT(*) AS lot_count
+                   FROM auction_lots_current WHERE item_id=? AND active=1 AND enhancement IS ?
+                   GROUP BY enhancement ORDER BY enhancement IS NULL,enhancement""",
+                (normalized_id, selected_enhancement),
+            ).fetchall()
+        else:
+            enhancement_rows = db.execute(
+                """SELECT enhancement,COUNT(*) AS lot_count
+                   FROM auction_lots_current WHERE item_id=? AND active=1
+                   GROUP BY enhancement ORDER BY enhancement IS NULL,enhancement""",
+                (normalized_id,),
+            ).fetchall()
         distribution = [
             {"enhancement": int(row["enhancement"]) if row["enhancement"] is not None else None,
              "lot_count": int(row["lot_count"])}
             for row in enhancement_rows
         ]
-        has_enhancement = any(
-            row["enhancement"] is not None and int(row["enhancement"]) > 0
-            for row in enhancement_rows
+        has_enhancement = (
+            selected_enhancement is not None and selected_enhancement > 0
+            if enhancement_selected else any(
+                row["enhancement"] is not None and int(row["enhancement"]) > 0
+                for row in enhancement_rows
+            )
         )
 
-        history_rows = db.execute(
-            """SELECT active_lots,total_quantity,average_price,min_price,max_price,
-                      enhancement_counts_json,observed_at,last_seen_at,seen_count
-               FROM auction_item_samples WHERE item_id=? ORDER BY id DESC LIMIT ?""",
-            (normalized_id, max(1, min(int(history_limit), 2000))),
-        ).fetchall()
-        history = []
-        for row in reversed(history_rows):
-            point = dict(row)
-            try:
-                point["enhancement_counts"] = json.loads(point.pop("enhancement_counts_json"))
-            except (ValueError, TypeError):
-                point["enhancement_counts"] = {}
-            point["average_enhancement"], _ = self._enhancement_summary(point["enhancement_counts"])
-            history.append(point)
+        safe_history_limit = max(1, min(int(history_limit), 2000))
+        if enhancement_selected:
+            history_filter = (
+                "item_id=? AND enhancement_key=? AND active_lots>0 AND average_price>0"
+            )
+            history_params = (normalized_id, str(enhancement_key))
+            history_point_count = int(db.execute(
+                f"SELECT COUNT(*) FROM auction_item_enhancement_samples WHERE {history_filter}",
+                history_params,
+            ).fetchone()[0])
+            history_rows = db.execute(
+                """SELECT active_lots,total_quantity,average_price,min_price,max_price,
+                          observed_at,last_seen_at,seen_count
+                   FROM auction_item_enhancement_samples
+                   WHERE item_id=? AND enhancement_key=? AND active_lots>0 AND average_price>0
+                   ORDER BY id DESC LIMIT ?""",
+                (normalized_id, str(enhancement_key), safe_history_limit),
+            ).fetchall()
+            history = [dict(row) for row in reversed(history_rows)]
+        else:
+            history_point_count = int(db.execute(
+                "SELECT COUNT(*) FROM auction_item_samples WHERE item_id=?",
+                (normalized_id,),
+            ).fetchone()[0])
+            history_rows = db.execute(
+                """SELECT active_lots,total_quantity,average_price,min_price,max_price,
+                          enhancement_counts_json,observed_at,last_seen_at,seen_count
+                   FROM auction_item_samples WHERE item_id=? ORDER BY id DESC LIMIT ?""",
+                (normalized_id, safe_history_limit),
+            ).fetchall()
+            history = []
+            for row in reversed(history_rows):
+                point = dict(row)
+                try:
+                    point["enhancement_counts"] = json.loads(point.pop("enhancement_counts_json"))
+                except (ValueError, TypeError):
+                    point["enhancement_counts"] = {}
+                point["average_enhancement"], _ = self._enhancement_summary(point["enhancement_counts"])
+                history.append(point)
 
-        # Inspect every stored sample, not only the requested chart window, so
-        # enhancement details remain visible after enhanced lots have expired.
-        enhancement_samples = db.execute(
-            "SELECT enhancement_counts_json FROM auction_item_samples WHERE item_id=?",
-            (normalized_id,),
-        ).fetchall()
-        for sample_row in enhancement_samples:
-            try:
-                sample_counts = json.loads(sample_row["enhancement_counts_json"])
-            except (ValueError, TypeError):
-                sample_counts = {}
-            if self._enhancement_summary(sample_counts)[1]:
-                has_enhancement = True
-                break
+            # Keep the historical enhancement indicator in the unfiltered item view.
+            enhancement_samples = db.execute(
+                "SELECT enhancement_counts_json FROM auction_item_samples WHERE item_id=?",
+                (normalized_id,),
+            ).fetchall()
+            for sample_row in enhancement_samples:
+                try:
+                    sample_counts = json.loads(sample_row["enhancement_counts_json"])
+                except (ValueError, TypeError):
+                    sample_counts = {}
+                if self._enhancement_summary(sample_counts)[1]:
+                    has_enhancement = True
+                    break
 
         current = dict(current_row)
         current["lot_count"] = int(current["lot_count"] or 0)
@@ -721,7 +875,10 @@ class AuctionModule(BaseModule):
             "current": current,
             "enhancement_distribution": distribution,
             "has_enhancement": has_enhancement,
+            "enhancement_selected": enhancement_selected,
+            "selected_enhancement": selected_enhancement,
             "history": history,
+            "history_point_count": history_point_count,
         }
 
     async def player_profile(self, login: str) -> dict[str, Any]:
@@ -771,33 +928,46 @@ class AuctionModule(BaseModule):
             "active_lots": int(db.execute("SELECT COUNT(*) FROM auction_lots_current WHERE active=1").fetchone()[0]),
             "sellers": int(db.execute("SELECT COUNT(DISTINCT seller_login) FROM auction_lots_current WHERE seller_login IS NOT NULL").fetchone()[0]),
             "price_points": int(db.execute("SELECT COUNT(*) FROM auction_price_points").fetchone()[0]),
+            "market_samples": int(db.execute(
+                "SELECT COUNT(*) FROM auction_item_enhancement_samples WHERE active_lots>0 AND average_price>0"
+            ).fetchone()[0]),
         }
         movement_rows = db.execute(
-            """WITH ranked AS (
-                   SELECT p.id,p.item_id,p.value_0 AS price,p.value_1 AS enhancement,
-                          p.observed_at_ms,
-                          COALESCE(NULLIF(c.name,''),p.item_id) AS item_name,c.slot,c.rarity,
-                          COUNT(*) OVER (PARTITION BY p.item_id,p.value_1) AS point_count,
+            """WITH latest_position AS (
+                   SELECT item_id,enhancement_key,active_lots,
                           ROW_NUMBER() OVER (
-                              PARTITION BY p.item_id,p.value_1
-                              ORDER BY p.observed_at_ms ASC,p.id ASC
+                              PARTITION BY item_id,enhancement_key ORDER BY id DESC
+                          ) AS latest_rank
+                   FROM auction_item_enhancement_samples
+               ),
+               ranked AS (
+                   SELECT s.id,s.item_id,s.enhancement_key,s.enhancement,s.average_price,
+                          s.min_price,s.max_price,s.active_lots,s.observed_at,
+                          COALESCE(NULLIF(c.name,''),s.item_id) AS item_name,c.slot,c.rarity,
+                          COUNT(*) OVER (
+                              PARTITION BY s.item_id,s.enhancement_key
+                          ) AS point_count,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY s.item_id,s.enhancement_key ORDER BY s.id ASC
                           ) AS first_rank,
                           ROW_NUMBER() OVER (
-                              PARTITION BY p.item_id,p.value_1
-                              ORDER BY p.observed_at_ms DESC,p.id DESC
+                              PARTITION BY s.item_id,s.enhancement_key ORDER BY s.id DESC
                           ) AS last_rank
-                   FROM auction_price_points p
-                   LEFT JOIN auction_catalog_items c ON c.item_id=p.item_id
-                   WHERE p.value_0 > 0
-                     AND p.observed_at_ms IS NOT NULL
-                     AND p.observed_at_ms > 0
+                   FROM auction_item_enhancement_samples s
+                   INNER JOIN latest_position current_position
+                     ON current_position.item_id=s.item_id
+                    AND current_position.enhancement_key=s.enhancement_key
+                    AND current_position.latest_rank=1
+                    AND current_position.active_lots>0
+                   LEFT JOIN auction_catalog_items c ON c.item_id=s.item_id
+                   WHERE s.active_lots>0 AND s.average_price>0
                )
-               SELECT id,item_id,price,enhancement,observed_at_ms,item_name,slot,rarity,
-                      point_count,
+               SELECT id,item_id,enhancement_key,enhancement,average_price,min_price,max_price,
+                      active_lots,observed_at,item_name,slot,rarity,point_count,
                       CASE WHEN first_rank=1 THEN 'first' ELSE 'last' END AS edge
                FROM ranked
                WHERE point_count >= ? AND (first_rank=1 OR last_rank=1)
-               ORDER BY item_id,enhancement,observed_at_ms,id""",
+               ORDER BY item_id,enhancement_key,observed_at,id""",
             (self.PRICE_MOVEMENT_MIN_POINTS,),
         ).fetchall()
         price_movers = self._build_price_movement_rankings(

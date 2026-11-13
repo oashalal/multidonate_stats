@@ -3,7 +3,9 @@ function renderAuctionPriceMovementTable(rows, emptyText) {
     {
       label: "Предмет",
       render: row => '<button type="button" class="text-link" data-auction-item="' +
-        escapeHtml(row.item_id || "") + '">' + escapeHtml(row.item_name || row.item_id || "Неизвестный предмет") +
+        escapeHtml(row.item_id || "") + '" data-auction-enhancement="' +
+        escapeHtml(row.enhancement_key || "unknown") + '">' +
+        escapeHtml(row.item_name || row.item_id || "Неизвестный предмет") +
         '</button>' + (row.slot ? '<small class="cell-sub">' +
           escapeHtml(SLOT_LABELS[row.slot] || row.slot) + '</small>' : ""),
     },
@@ -12,7 +14,7 @@ function renderAuctionPriceMovementTable(rows, emptyText) {
       render: row => row.enhancement == null ? "Не указана" : "+" + escapeHtml(row.enhancement),
     },
     {
-      label: "Цена: первая → последняя",
+      label: "Средняя: первая → последняя",
       render: row => numberText(row.first_price) + " → " + numberText(row.last_price),
     },
     {
@@ -27,16 +29,15 @@ function renderAuctionPriceMovementTable(rows, emptyText) {
       },
     },
     {
-      label: "Период",
-      render: row => {
-        const from = Number(row.first_observed_at_ms);
-        const to = Number(row.last_observed_at_ms);
-        if (!Number.isFinite(from) || !Number.isFinite(to)) return "—";
-        return escapeHtml(shortDate(new Date(from).toISOString())) + " — " +
-          escapeHtml(shortDate(new Date(to).toISOString()));
-      },
+      label: "Мин / макс сейчас",
+      render: row => numberText(row.min_price) + " / " + numberText(row.max_price),
     },
-    { label: "Точек", render: row => numberText(row.point_count) },
+    {
+      label: "Период",
+      render: row => escapeHtml(shortDate(row.first_observed_at)) + " — " +
+        escapeHtml(shortDate(row.last_observed_at)),
+    },
+    { label: "Точек истории", render: row => numberText(row.point_count) },
   ], rows || [], emptyText);
 }
 
@@ -49,27 +50,8 @@ function renderAuction(data) {
   html += metric("Предметов в каталоге", numberText(counts.catalog_items || 0));
   html += metric("Активных лотов", numberText(counts.active_lots || 0));
   html += metric("Продавцов", numberText(counts.sellers || 0));
-  html += metric("Ценовых точек", numberText(counts.price_points || 0));
+  html += metric("Точек истории рынка", numberText(counts.market_samples || 0));
   html += '</div></section>';
-
-  html += '<div class="chat-ranking-grid auction-price-movers">';
-  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подорожали</h2><p>Топ-5 по росту цены от первой до последней точки · минимум ' +
-    minimumPoints + ' точек на каждую заточку</p></div><span class="count-chip">Топ 5</span></div>';
-  html += renderAuctionPriceMovementTable(
-    movers.increased,
-    'Пока нет позиций с ростом цены и минимум ' + minimumPoints + ' ценовыми точками.'
-  );
-  html += '</section>';
-
-  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подешевели</h2><p>Топ-5 по снижению цены от первой до последней точки · минимум ' +
-    minimumPoints + ' точек на каждую заточку</p></div><span class="count-chip">Топ 5</span></div>';
-  html += renderAuctionPriceMovementTable(
-    movers.decreased,
-    'Пока нет позиций со снижением цены и минимум ' + minimumPoints + ' ценовыми точками.'
-  );
-  html += '</section></div>';
-
-  html += '<p class="auction-history-note">Каждая строка — отдельная комбинация предмета и уровня заточки. Изменение рассчитано в процентах и абсолютных единицах между самой ранней и самой поздней сохранёнными точками истории; показана динамика исторических ценовых значений, а не прогноз.</p>';
 
   html += '<section class="panel content-panel auction-item-browser">';
   html += '<div class="panel-head"><div><h2>Статистика предмета</h2><p>Поиск по предметам, которые хотя бы раз встречались в данных аукциона</p></div><span class="count-chip">' + numberText(counts.catalog_items || 0) + '</span></div>';
@@ -81,6 +63,24 @@ function renderAuction(data) {
   html += '<div id="auction-item-results" class="auction-item-results">' + empty("Загружаем список предметов…") + '</div>';
   html += '<div id="auction-item-profile" class="auction-item-profile">' + empty("Выбери предмет", "Здесь появятся текущие цены и история наблюдений; заточка отображается, когда она встречалась у предмета.") + '</div></section>';
 
+  html += '<div class="chat-ranking-grid auction-price-movers">';
+  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подорожали</h2><p>Топ-5 по росту средней цены от первой до последней точки · минимум ' +
+    minimumPoints + ' точек на каждую заточку</p></div><span class="count-chip">Топ 5</span></div>';
+  html += renderAuctionPriceMovementTable(
+    movers.increased,
+    'Пока нет активных позиций с ростом средней цены и минимум ' + minimumPoints + ' точками истории.'
+  );
+  html += '</section>';
+
+  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подешевели</h2><p>Топ-5 по снижению средней цены от первой до последней точки · минимум ' +
+    minimumPoints + ' точек на каждую заточку</p></div><span class="count-chip">Топ 5</span></div>';
+  html += renderAuctionPriceMovementTable(
+    movers.decreased,
+    'Пока нет активных позиций со снижением средней цены и минимум ' + minimumPoints + ' точками истории.'
+  );
+  html += '</section></div>';
+
+  html += '<p class="auction-history-note">Рейтинг, количество точек и текущие минимальная/максимальная цены рассчитаны по одной и той же истории наблюдений, что и карточка предмета с выбранной заточкой. В рейтинг попадают только позиции, которые сейчас имеют активные лоты; одинаковые состояния не создают новые точки.</p>';
   return html;
 }
 
@@ -163,6 +163,10 @@ function renderAuctionItemProfile(profile) {
   html += '<h3>' + escapeHtml(item.name || item.item_id) + '</h3><p>ID: <code>' + escapeHtml(item.item_id) + '</code>';
   if (item.slot) html += ' · ' + escapeHtml(SLOT_LABELS[item.slot] || item.slot);
   if (item.rarity) html += ' · ' + escapeHtml(RARITY_LABELS[item.rarity] || item.rarity);
+  if (profile.enhancement_selected) {
+    html += ' · заточка ' + (profile.selected_enhancement == null
+      ? 'не указана' : '+' + escapeHtml(profile.selected_enhancement));
+  }
   html += '</p></div><span class="pill ' + (current.lot_count ? "pill-good" : "") + '">' +
     (current.lot_count ? "Есть лоты" : "Нет активных лотов") + '</span></div>';
 
@@ -172,7 +176,7 @@ function renderAuctionItemProfile(profile) {
   html += metric("Минимальная цена за штуку", numberText(current.min_price));
   html += metric("Максимальная цена за штуку", numberText(current.max_price));
   html += metric("Единиц в лотах", numberText(current.total_quantity));
-  html += metric("Точек истории", numberText(history.length));
+  html += metric("Точек истории", numberText(profile.history_point_count ?? history.length));
   html += '</div>';
 
   if (hasEnhancement) {
@@ -186,7 +190,7 @@ function renderAuctionItemProfile(profile) {
       auctionLineChart(history, "average_price", "Средняя цена за штуку"),
       auctionLineChart(history, "active_lots", "Количество активных лотов", " лотов"),
     ];
-    if (hasEnhancement) {
+    if (hasEnhancement && !profile.enhancement_selected) {
       charts.push(auctionLineChart(history, "average_enhancement", "Средний уровень заточки", " ур."));
     }
     html += '<div class="auction-chart-grid">' + charts.join("") + '</div>';
@@ -248,13 +252,15 @@ async function loadAuctionItemSearch(query, root) {
   }
 }
 
-async function loadAuctionItemProfile(itemId, root) {
+async function loadAuctionItemProfile(itemId, root, enhancementKey = null) {
   const target = $("#auction-item-profile", root);
   if (!target || !itemId) return;
   const seq = ++state.seq.auctionProfile;
   target.innerHTML = '<div class="empty">Загружаем статистику предмета…</div>';
   try {
-    const profile = await api("/api/modules/auction/items/" + encodeURIComponent(itemId) + "?history_limit=1000");
+    const params = new URLSearchParams({ history_limit: "1000" });
+    if (enhancementKey !== null) params.set("enhancement", enhancementKey);
+    const profile = await api("/api/modules/auction/items/" + encodeURIComponent(itemId) + "?" + params.toString());
     if (seq !== state.seq.auctionProfile || !root.isConnected) return;
     target.innerHTML = renderAuctionItemProfile(profile);
   } catch {
@@ -277,7 +283,13 @@ function bindAuctionItemControls(root) {
   if (!root.__auctionItemClickBound) {
     root.addEventListener("click", event => {
       const button = event.target.closest("[data-auction-item]");
-      if (button && root.contains(button)) loadAuctionItemProfile(button.dataset.auctionItem, root);
+      if (button && root.contains(button)) {
+        loadAuctionItemProfile(
+          button.dataset.auctionItem,
+          root,
+          button.dataset.auctionEnhancement ?? null,
+        );
+      }
     });
     root.__auctionItemClickBound = true;
   }
