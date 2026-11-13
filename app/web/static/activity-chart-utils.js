@@ -28,5 +28,25 @@
     return indices;
   }
 
-  return Object.freeze({ getTimeTickIndices });
+  const HISTORY_PERIODS_MS = Object.freeze({
+    day: 24 * 60 * 60 * 1000,
+    week: 7 * 24 * 60 * 60 * 1000,
+  });
+
+  function filterHistoryByPeriod(points, period = "all", nowMs = Date.now()) {
+    const rows = Array.isArray(points) ? points : [];
+    const duration = HISTORY_PERIODS_MS[period];
+    if (!duration) return rows.slice();
+
+    const currentTime = Number(nowMs);
+    if (!Number.isFinite(currentTime)) return rows.slice();
+
+    const cutoff = currentTime - duration;
+    return rows.filter(point => {
+      const timestamp = Date.parse(point && point.observed_at);
+      return Number.isFinite(timestamp) && timestamp >= cutoff;
+    });
+  }
+
+  return Object.freeze({ getTimeTickIndices, filterHistoryByPeriod });
 });

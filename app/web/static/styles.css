@@ -242,6 +242,12 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .auction-enhancement-chip span { color: #aebed2; font-size: 10px; }
 .auction-enhancement-chip b { font-size: 12px; }
 .auction-charts { display: grid; gap: 8px; }
+.auction-chart-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.auction-chart-periods { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 9px; background: rgba(12,19,28,.42); }
+.auction-chart-period { min-height: 28px; padding: 5px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 10px; cursor: pointer; white-space: nowrap; }
+.auction-chart-period:hover { color: var(--text); background: rgba(95,139,194,.10); }
+.auction-chart-period.is-active { background: rgba(95,139,194,.22); color: #d7e7fa; font-weight: 600; }
+.auction-chart-period:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
 .auction-chart-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(270px,1fr)); gap: 8px; align-items: start; }
 .auction-chart-card { min-width: 0; padding: 8px 9px 4px; border: 1px solid var(--border); border-radius: 9px; background: rgba(12,19,28,.36); }
 .auction-chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
