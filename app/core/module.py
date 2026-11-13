@@ -16,6 +16,8 @@ from .performance import CollectorPerformanceMetrics
 
 
 PRUNE_EVERY_SECONDS = 24 * 3600
+# Минимальная пауза между циклами сбора, даже если интервал модуля задан меньше.
+MIN_INTERVAL_SECONDS = 10
 
 
 @dataclass
@@ -108,7 +110,12 @@ class BaseModule(ABC):
                 except Exception as exc:  # noqa: BLE001 - обслуживание не должно останавливать сбор
                     self.log.warning("Очистка старых снимков не удалась: %s", type(exc).__name__)
             started = utc_now()
-            run_id = await self.ctx.core_db.add_run(self.module_id, started, "running")
+            run_id: int | None = None
+            try:
+                run_id = await self.ctx.core_db.add_run(self.module_id, started, "running")
+            except Exception as exc:  # noqa: BLE001 - журнал циклов вторичен по отношению к сбору
+                # Сбой общей базы (например, блокировка) не должен навсегда остановить сборщик.
+                self.log.warning("Не удалось записать начало цикла: %s", type(exc).__name__)
             cycle_started = time.perf_counter()
             token = metrics.begin_cycle(self.module_id, kind="poll") if metrics else None
             status = "ok"
@@ -137,11 +144,17 @@ class BaseModule(ABC):
                     metrics.finish_cycle(self.module_id, duration_ms, status=status, kind="poll")
                     if token is not None:
                         metrics.end_context(token)
-            await self.ctx.core_db.finish_run(run_id, status, message)
+            if run_id is not None:
+                try:
+                    await self.ctx.core_db.finish_run(run_id, status, message)
+                except Exception as exc:  # noqa: BLE001 - см. комментарий к add_run выше
+                    self.log.warning("Не удалось записать итог цикла: %s", type(exc).__name__)
             if cancelled:
                 raise asyncio.CancelledError
             try:
-                await asyncio.wait_for(self._stopping.wait(), timeout=max(10, self.interval_seconds))
+                await asyncio.wait_for(
+                    self._stopping.wait(), timeout=max(MIN_INTERVAL_SECONDS, self.interval_seconds)
+                )
             except asyncio.TimeoutError:
                 pass
 

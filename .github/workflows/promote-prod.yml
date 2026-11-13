@@ -41,7 +41,8 @@ jobs:
             echo "prod is an ancestor of HEAD — doing fast-forward"
             git push origin HEAD:refs/heads/prod
           else
-            echo "Histories diverged (likely after a manual merge on prod)."
-            echo "Forcing prod to the tested main commit with --force-with-lease"
-            git push --force-with-lease origin HEAD:refs/heads/prod
+            echo "::error::prod has commits that are not in the tested main commit (histories diverged)."
+            echo "Refusing to rewrite prod history: force push is not allowed."
+            echo "Find out why prod diverged (for example a direct push), then reconcile the branches and run this workflow again."
+            exit 1
           fi

@@ -464,6 +464,11 @@ class MineModule(BaseModule):
         db.commit()
 
     @staticmethod
+    def _optional_json(value: Any) -> str | None:
+        """Serialize a card section, keeping an absent one as SQL NULL."""
+        return None if value is None else json_dumps(value)
+
+    @staticmethod
     def _optional_count(value: Any) -> int | None:
         if not is_number(value):
             return None
@@ -668,8 +673,12 @@ class MineModule(BaseModule):
                      awards_json=COALESCE(excluded.awards_json,mine_player_profiles.awards_json),
                      public_json=excluded.public_json,last_seen_at=excluded.last_seen_at,
                      seen_count=mine_player_profiles.seen_count+1""",
-                (login, login, record.get("lv"), record.get("pk"), json_dumps(record.get("g")),
-                 json_dumps(record.get("lk")), json_dumps(record.get("aw")),
+                # A missing section must stay NULL: json_dumps(None) would store the
+                # string "null", and COALESCE would then overwrite the earlier value.
+                (login, login, record.get("lv"), record.get("pk"),
+                 self._optional_json(record.get("g")),
+                 self._optional_json(record.get("lk")),
+                 self._optional_json(record.get("aw")),
                  json_dumps(public), now, now),
             )
             known[login] = login
