@@ -51,10 +51,11 @@ function renderAuctionRevenueRanking(ranking) {
   return table([
     {
       label: "Игрок",
-      render: row => '<strong>' + escapeHtml(row.seller_name || row.seller_login) +
-        '</strong><small class="cell-sub">@' + escapeHtml(row.seller_login) + '</small>',
+      render: row => '<button type="button" class="text-link" data-player="' +
+        escapeHtml(row.seller_login) + '">' + escapeHtml(row.seller_name || row.seller_login) +
+        '</button><small class="cell-sub">@' + escapeHtml(row.seller_login) + '</small>',
     },
-    { label: "Активных лотов", render: row => numberText(row.active_lots) },
+    { label: "Лотов с ценой / всего", render: row => numberText(row.priced_lots) + " / " + numberText(row.active_lots) },
     { label: "До комиссии", render: row => numberText(row.gross_revenue) },
     { label: "Комиссия", render: row => numberText(row.sales_commission) },
     {

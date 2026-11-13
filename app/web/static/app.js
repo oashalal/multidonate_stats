@@ -188,7 +188,7 @@ function renderAuctionProfile(section) {
     ? "Ставка комиссии с продажи пока неизвестна"
     : disappearedLots === 0
       ? "Исчезнувших объявлений пока нет"
-      : `по ${numberText(pricedDisappearedLots)} из ${numberText(disappearedLots)} исчезнувших лотов · комиссия ${numberText(commissionPercent)}% (удержано ${numberText(stats.estimated_sales_commission)}) · если куплены; без сбора за выставление`;
+      : `по ${numberText(pricedDisappearedLots)} из ${numberText(disappearedLots)} исчезнувших лотов · комиссия ${numberText(commissionPercent)}% по последней известной ставке (удержано ${numberText(stats.estimated_sales_commission)}) · если куплены; без сбора за выставление`;
   return `<section class="profile-section">
     <div class="section-heading"><span class="section-icon">⚖</span><div><h3>Аукцион</h3><p>Объявления, выставленные этим игроком</p></div></div>
     <div class="mini-metrics">${metric("Активных лотов", numberText(stats.active_lots ?? 0))}${metric("Всего известно", numberText(stats.known_lots ?? 0))}${metric("Условная выручка после комиссии", revenueValue, revenueNote)}</div>

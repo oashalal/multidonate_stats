@@ -186,6 +186,8 @@ class NormalizedModuleTests(unittest.TestCase):
                 self.assertEqual(len(profile["lots"]), 150)
                 self.assertEqual(profile["stats"]["known_lots"], 150)
                 self.assertEqual(profile["stats"]["active_lots"], 150)
+                self.assertIsNone(profile["stats"]["estimated_net_revenue"])
+                self.assertFalse((await auction.normalized_view())["theoretical_revenue"]["available"])
                 self.assertEqual(len({lot["lot_id"] for lot in profile["lots"]}), 150)
 
                 # This is a separate, intentionally bounded stream of lot revisions,
