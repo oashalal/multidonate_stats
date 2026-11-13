@@ -227,6 +227,14 @@ class NormalizedModuleTests(unittest.TestCase):
                 self.assertEqual(partial["stats"]["sales_commission_percent"], 2)
                 self.assertEqual(partial["stats"]["estimated_sales_commission"], 1)
                 self.assertEqual(partial["stats"]["estimated_net_revenue"], 172)
+                partial_item = partial["trade_items"][0]
+                self.assertEqual(partial_item["item_id"], "sword")
+                self.assertEqual(partial_item["active_quantity"], 2)
+                self.assertEqual(partial_item["disappeared_quantity"], 13)
+                self.assertEqual(partial_item["gross_proceeds"], 173)
+                self.assertEqual(partial_item["priced_disappeared_lots"], 3)
+                self.assertEqual(partial_item["unpriced_disappeared_lots"], 1)
+                self.assertFalse(partial_item["pricing_complete"])
 
                 # A then disappears too; commission is rounded down for each lot separately.
                 await auction._ingest_auction({"lots": [other_seller_lot]})
@@ -236,6 +244,12 @@ class NormalizedModuleTests(unittest.TestCase):
                 self.assertEqual(complete["stats"]["estimated_gross_revenue"], 293)
                 self.assertEqual(complete["stats"]["estimated_sales_commission"], 3)
                 self.assertEqual(complete["stats"]["estimated_net_revenue"], 290)
+                complete_item = complete["trade_items"][0]
+                self.assertEqual(complete_item["active_quantity"], 0)
+                self.assertEqual(complete_item["disappeared_quantity"], 15)
+                self.assertEqual(complete_item["gross_proceeds"], 293)
+                self.assertEqual(complete_item["unpriced_disappeared_lots"], 1)
+                self.assertFalse(complete_item["pricing_complete"])
             finally:
                 await auction.close()
 
