@@ -22,8 +22,8 @@ function loadAuctionRenderer() {
     shortDate: value => String(value ?? ""),
   };
   vm.createContext(sandbox);
-  vm.runInContext(source, sandbox, { filename: "auction-items.js" });
-  return sandbox.window.auctionItemStats;
+  vm.runInContext(source + "\nwindow.__testRenderAuctionItemProfile = renderAuctionItemProfile;", sandbox, { filename: "auction-items.js" });
+  return { ...sandbox.window.auctionItemStats, renderProfile: sandbox.window.__testRenderAuctionItemProfile };
 }
 
 test("seller revenue ranking stays hidden while auction market sections render", () => {
@@ -55,7 +55,12 @@ test("seller revenue ranking stays hidden while auction market sections render",
 
 test("auction item charts offer a last-hour period", () => {
   const renderer = loadAuctionRenderer();
-  const html = renderer.render({});
+  const html = renderer.renderProfile({
+    available: true,
+    item: { item_id: "test_item", name: "Тестовый предмет" },
+    current: {},
+    history: [],
+  });
   assert.ok(html.includes('data-auction-chart-period="hour"'), html);
   assert.ok(html.includes("За последний час"), html);
 });
