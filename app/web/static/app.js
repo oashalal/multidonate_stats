@@ -201,6 +201,10 @@ function auctionTradeCashLabel(result) {
   return "—";
 }
 
+function auctionTradePurchaseCostLabel(result) {
+  return result.purchaseCost === null ? "Укажите закупку" : numberText(result.purchaseCost);
+}
+
 function renderAuctionTradeCalculator(section, login) {
   const items = Array.isArray(section.trade_items) ? section.trade_items : [];
   if (!items.length) {
@@ -257,6 +261,8 @@ function renderAuctionTradeCalculator(section, login) {
         ' aria-label="Закупочная цена за штуку: ' + escapeHtml(item.item_name || itemId) + '"></td>' +
       '<td><span data-auction-cycle-output="purchase-quantity">' +
         numberText(estimate.purchaseQuantity) + '</span></td>' +
+      '<td><span data-auction-cycle-output="purchase-cost">' +
+        auctionTradePurchaseCostLabel(estimate) + '</span></td>' +
       '<td><span>' + revenue + '</span>' + pricingNote + '</td>' +
       '<td><strong data-auction-cycle-output="cash-result">' + cash + '</strong></td>' +
       '</tr>';
@@ -268,7 +274,7 @@ function renderAuctionTradeCalculator(section, login) {
     '<p class="auction-cycle-note">Условно считаем исчезнувшие лоты продажами. Докупка = исчезнувшие единицы + текущий остаток − начальный запас. Укажите начальный запас и закупочную цену за штуку. Денежный результат считается до комиссии и сбора за выставление; цены вводятся в тех же единицах, что и цена лота. Настройки сохраняются только в этом браузере.</p>' +
     '<div class="table-wrap"><table class="data-table auction-cycle-table">' +
       '<thead><tr><th>Предмет</th><th>Ушло*</th><th>Сейчас</th><th>Начальный запас</th>' +
-        '<th>Закупка / шт.</th><th>Докупить</th><th>Поступления</th><th>Остаток по модели</th></tr></thead>' +
+        '<th>Закупка / шт.</th><th>Докупить</th><th>Расходы</th><th>Поступления</th><th>Остаток по модели</th></tr></thead>' +
       '<tbody>' + rows + '</tbody></table></div>' +
     '<p class="auction-cycle-footnote">* Исчезновение объявления не подтверждает покупку: лот мог быть отменён или истечь. Поступления — сумма цены целых лотов, без умножения на количество. Не включены комиссии, сборы за размещение и другие расходы.</p>' +
     '</section>';
@@ -304,8 +310,10 @@ function bindAuctionTradeCalculator(root, login) {
         pricingComplete: row.dataset.pricingComplete === "1",
       });
       const purchaseQuantity = row.querySelector('[data-auction-cycle-output="purchase-quantity"]');
+      const purchaseCost = row.querySelector('[data-auction-cycle-output="purchase-cost"]');
       const cashResult = row.querySelector('[data-auction-cycle-output="cash-result"]');
       if (purchaseQuantity) purchaseQuantity.textContent = numberText(result.purchaseQuantity);
+      if (purchaseCost) purchaseCost.textContent = auctionTradePurchaseCostLabel(result);
       if (cashResult) cashResult.textContent = auctionTradeCashLabel(result);
     });
   });
