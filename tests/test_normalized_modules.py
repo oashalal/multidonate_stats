@@ -197,7 +197,7 @@ class NormalizedModuleTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_auction_player_profile_estimates_revenue_from_disappeared_lots(self):
+    def test_auction_player_profile_estimates_net_revenue_after_sale_commission(self):
         async def run():
             ctx, _ = self.context({})
             auction = AuctionModule(ctx)
@@ -207,23 +207,77 @@ class NormalizedModuleTests(unittest.TestCase):
                     {"id": "income-a", "s": "seller_income", "i": "sword", "n": 2, "p": 120},
                     {"id": "income-b", "s": "seller_income", "i": "sword", "n": 3, "p": 75},
                     {"id": "income-c", "s": "seller_income", "i": "sword", "n": 1},
+                    {"id": "income-d", "s": "seller_income", "i": "sword", "n": 4, "p": 49},
+                    {"id": "income-e", "s": "seller_income", "i": "sword", "n": 5, "p": 49},
                 ]
                 other_seller_lot = {"id": "income-other", "s": "other_seller", "i": "sword", "n": 8, "p": 900}
-                await auction._ingest_auction({"lots": seller_lots + [other_seller_lot]})
+                await auction._ingest_auction({
+                    "cfg": {"com": 2},
+                    "lots": seller_lots + [other_seller_lot],
+                })
 
-                # Only B and C disappear. Price is the whole lot's price, not a unit price.
+                # B-E disappear. Each price is the price of the whole lot.
                 await auction._ingest_auction({"lots": [seller_lots[0], other_seller_lot]})
                 partial = await auction.player_profile("seller_income")
-                self.assertEqual(partial["stats"]["disappeared_lots"], 2)
-                self.assertEqual(partial["stats"]["priced_disappeared_lots"], 1)
-                self.assertEqual(partial["stats"]["estimated_gross_revenue"], 75)
+                self.assertEqual(partial["stats"]["disappeared_lots"], 4)
+                self.assertEqual(partial["stats"]["priced_disappeared_lots"], 3)
+                self.assertEqual(partial["stats"]["estimated_gross_revenue"], 173)
+                self.assertEqual(partial["stats"]["sales_commission_percent"], 2)
+                self.assertEqual(partial["stats"]["estimated_sales_commission"], 1)
+                self.assertEqual(partial["stats"]["estimated_net_revenue"], 172)
 
-                # A then disappears too; another seller's lot must not affect this profile.
+                # A then disappears too; commission is rounded down for each lot separately.
                 await auction._ingest_auction({"lots": [other_seller_lot]})
                 complete = await auction.player_profile("seller_income")
-                self.assertEqual(complete["stats"]["disappeared_lots"], 3)
-                self.assertEqual(complete["stats"]["priced_disappeared_lots"], 2)
-                self.assertEqual(complete["stats"]["estimated_gross_revenue"], 195)
+                self.assertEqual(complete["stats"]["disappeared_lots"], 5)
+                self.assertEqual(complete["stats"]["priced_disappeared_lots"], 4)
+                self.assertEqual(complete["stats"]["estimated_gross_revenue"], 293)
+                self.assertEqual(complete["stats"]["estimated_sales_commission"], 3)
+                self.assertEqual(complete["stats"]["estimated_net_revenue"], 290)
+            finally:
+                await auction.close()
+
+        asyncio.run(run())
+
+    def test_auction_theoretical_revenue_ranking_uses_only_active_lots_and_net_commission(self):
+        async def run():
+            ctx, _ = self.context({})
+            auction = AuctionModule(ctx)
+            await auction.initialize()
+            try:
+                await auction._ingest_auction({
+                    "cfg": {"com": 2},
+                    "lots": [
+                        {"id": "alpha-a", "s": "seller_alpha", "sn": "Alpha", "i": "sword", "n": 2, "p": 120},
+                        {"id": "alpha-b", "s": "seller_alpha", "sn": "Alpha", "i": "sword", "n": 5, "p": 49},
+                        {"id": "beta-a", "s": "seller_beta", "sn": "Beta", "i": "sword", "n": 8, "p": 150},
+                        {"id": "gamma-a", "s": "seller_gamma", "sn": "Gamma", "i": "sword", "n": 1},
+                    ],
+                })
+                view = await auction.normalized_view()
+                ranking = view["theoretical_revenue"]
+                self.assertTrue(ranking["available"])
+                self.assertEqual(ranking["commission_percent"], 2)
+                self.assertEqual(
+                    [player["seller_login"] for player in ranking["players"]],
+                    ["seller_alpha", "seller_beta"],
+                )
+                alpha = ranking["players"][0]
+                self.assertEqual(alpha["active_lots"], 2)
+                self.assertEqual(alpha["priced_lots"], 2)
+                self.assertEqual(alpha["gross_revenue"], 169)
+                self.assertEqual(alpha["sales_commission"], 2)
+                self.assertEqual(alpha["net_revenue"], 167)
+
+                # Once the seller's listings disappear, they no longer count as potential sales.
+                await auction._ingest_auction({
+                    "lots": [{"id": "beta-a", "s": "seller_beta", "sn": "Beta", "i": "sword", "n": 8, "p": 150}],
+                })
+                updated = await auction.normalized_view()
+                self.assertEqual(
+                    [player["seller_login"] for player in updated["theoretical_revenue"]["players"]],
+                    ["seller_beta"],
+                )
             finally:
                 await auction.close()
 
