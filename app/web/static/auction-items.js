@@ -32,6 +32,11 @@ function renderAuctionPriceMovementTable(rows, emptyText) {
       label: "Мин / макс сейчас",
       render: row => numberText(row.min_price) + " / " + numberText(row.max_price),
     },
+    {
+      label: "Период",
+      render: row => escapeHtml(shortDate(row.first_observed_at)) + " — " +
+        escapeHtml(shortDate(row.last_observed_at)),
+    },
     { label: "Точек истории", render: row => numberText(row.point_count) },
   ], rows || [], emptyText);
 }
@@ -45,7 +50,7 @@ function renderAuction(data) {
   html += metric("Предметов в каталоге", numberText(counts.catalog_items || 0));
   html += metric("Активных лотов", numberText(counts.active_lots || 0));
   html += metric("Продавцов", numberText(counts.sellers || 0));
-  html += metric("Ценовых точек", numberText(counts.price_points || 0));
+  html += metric("Точек истории рынка", numberText(counts.market_samples || 0));
   html += '</div></section>';
 
   html += '<section class="panel content-panel auction-item-browser">';

@@ -928,6 +928,9 @@ class AuctionModule(BaseModule):
             "active_lots": int(db.execute("SELECT COUNT(*) FROM auction_lots_current WHERE active=1").fetchone()[0]),
             "sellers": int(db.execute("SELECT COUNT(DISTINCT seller_login) FROM auction_lots_current WHERE seller_login IS NOT NULL").fetchone()[0]),
             "price_points": int(db.execute("SELECT COUNT(*) FROM auction_price_points").fetchone()[0]),
+            "market_samples": int(db.execute(
+                "SELECT COUNT(*) FROM auction_item_enhancement_samples WHERE active_lots>0 AND average_price>0"
+            ).fetchone()[0]),
         }
         movement_rows = db.execute(
             """WITH latest_position AS (
