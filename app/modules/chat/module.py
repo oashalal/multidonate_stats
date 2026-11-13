@@ -78,9 +78,46 @@ class ChatModule(BaseModule):
                 cursor INTEGER NOT NULL,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS chat_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
         db.commit()
+
+        # Repair the old activity projection once: previous versions counted every
+        # repeated feed delivery, while chat_messages is deduplicated by room/message_id.
+        reconciled = db.execute(
+            "SELECT value FROM chat_meta WHERE key='activity_dedup_v1'"
+        ).fetchone()
+        if reconciled is None:
+            messages = db.execute(
+                "SELECT sender_login, COALESCE(sent_at, received_at) AS observed_at "
+                "FROM chat_messages ORDER BY observed_at, room, message_id"
+            ).fetchall()
+            await self.ctx.core_db.add_players(
+                {
+                    row["sender_login"]: row["display_name"]
+                    for row in db.execute(
+                        "SELECT sender_login, MAX(display_name) AS display_name FROM chat_messages "
+                        "GROUP BY sender_login"
+                    ).fetchall()
+                },
+                self.module_id,
+                record_activity=False,
+            )
+            await self.ctx.core_db.replace_player_activity(
+                [(row["sender_login"], row["observed_at"]) for row in messages],
+                self.module_id,
+                kind="interaction",
+            )
+            db.execute(
+                "INSERT INTO chat_meta(key, value) VALUES('activity_dedup_v1', '1')"
+            )
+            db.commit()
+
         await self._enforce_db_limit()
 
     @staticmethod
@@ -247,26 +284,36 @@ class ChatModule(BaseModule):
                 if not normalized:
                     continue
                 mentions = self._mentions(normalized["message_text"], normalized["sender_login"])
-                db.execute(
+                inserted = db.execute(
                     """
-                    INSERT INTO chat_messages(
+                    INSERT OR IGNORE INTO chat_messages(
                         room, message_id, sender_login, display_name, message_text,
                         message_kind, sent_at, received_at
                     ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(room, message_id) DO UPDATE SET
-                        sender_login=excluded.sender_login,
-                        display_name=excluded.display_name,
-                        message_text=excluded.message_text,
-                        message_kind=excluded.message_kind,
-                        sent_at=excluded.sent_at,
-                        received_at=excluded.received_at
                     """,
                     (
                         normalized["room"], normalized["message_id"], normalized["sender_login"],
                         normalized["display_name"], normalized["message_text"],
                         normalized["message_kind"], normalized["sent_at"], now,
                     ),
-                )
+                ).rowcount == 1
+                if not inserted:
+                    # Keep metadata/text corrections for an existing message, but do
+                    # not count another public interaction for a repeated feed delivery.
+                    db.execute(
+                        """
+                        UPDATE chat_messages SET
+                            sender_login=?, display_name=?, message_text=?,
+                            message_kind=?, sent_at=?, received_at=?
+                        WHERE room=? AND message_id=?
+                        """,
+                        (
+                            normalized["sender_login"], normalized["display_name"],
+                            normalized["message_text"], normalized["message_kind"],
+                            normalized["sent_at"], now,
+                            normalized["room"], normalized["message_id"],
+                        ),
+                    )
                 db.execute(
                     "DELETE FROM chat_mentions WHERE room=? AND message_id=?",
                     (room, normalized["message_id"]),
@@ -283,7 +330,8 @@ class ChatModule(BaseModule):
                     ],
                 )
                 names[normalized["sender_login"]] = normalized["display_name"]
-                activity_observations.append((normalized["sender_login"], normalized["sent_at"] or now))
+                if inserted:
+                    activity_observations.append((normalized["sender_login"], normalized["sent_at"] or now))
 
             deletions = payload.get("chatDel", [])
             if isinstance(deletions, list):

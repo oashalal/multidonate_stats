@@ -104,6 +104,57 @@ class ChatModuleTests(unittest.TestCase):
         table_names = {r["name"] for r in db.execute("SELECT name FROM sqlite_master")}
         self.assertNotIn("unexpected_private", table_names)
 
+    def test_initialization_reconciles_legacy_duplicate_chat_activity(self):
+        db = self.module.db.db
+        db.execute(
+            """
+            INSERT INTO chat_messages(
+                room, message_id, sender_login, display_name, message_text,
+                message_kind, sent_at, received_at
+            ) VALUES('city', 'legacy-1', 'alpha', 'Alpha', 'hello', 'general',
+                     '2026-11-10T10:00:00.000+00:00', '2026-11-10T10:00:01.000+00:00')
+            """
+        )
+        db.execute("DELETE FROM chat_meta WHERE key='activity_dedup_v1'")
+        db.commit()
+        asyncio.run(self.core.record_player_activity([
+            ("alpha", "2026-11-10T10:00:00+00:00")
+            for _ in range(25)
+        ], "chat"))
+
+        asyncio.run(self.module.on_initialize())
+
+        activity = asyncio.run(self.core.get_player_activity("alpha"))
+        self.assertEqual(activity["public_message_count"], 1)
+
+    def test_repeated_feed_delivery_does_not_inflate_public_message_activity(self):
+        message = {
+            "id": "stable-message",
+            "l": "alpha",
+            "n": "Alpha",
+            "t": "original text",
+            "at": 1794268800000,
+        }
+        self.feed("city", [message], cursor=10)
+        asyncio.run(self.module.collect_once())
+
+        # The same message can be present again in a later feed response.
+        self.feed("city", [{**message, "t": "corrected text"}], cursor=11)
+        asyncio.run(self.module.collect_once())
+
+        stored = self.module.db.db.execute(
+            "SELECT COUNT(*) FROM chat_messages WHERE room='city' AND message_id='stable-message'"
+        ).fetchone()[0]
+        activity = asyncio.run(self.core.get_player_activity("alpha"))
+
+        self.assertEqual(stored, 1)
+        self.assertEqual(activity["public_message_count"], 1)
+        self.assertEqual(activity["interaction_count"], 1)
+        updated = self.module.db.db.execute(
+            "SELECT message_text FROM chat_messages WHERE room='city' AND message_id='stable-message'"
+        ).fetchone()[0]
+        self.assertEqual(updated, "corrected text")
+
     def test_cursor_is_used_for_incremental_get_and_deletions_remove_mentions(self):
         self.feed("city", [
             {"id": 11, "l": "alpha", "t": "hello @beta", "at": 1794268800000}
