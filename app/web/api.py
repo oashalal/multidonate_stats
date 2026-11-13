@@ -85,9 +85,22 @@ async def auction_item_profile(
     request: Request,
     item_id: str,
     history_limit: int = Query(1000, ge=1, le=2000),
+    enhancement: str | None = Query(None, max_length=16),
 ):
     module = _module_or_404(request, "auction")
-    result = await module.item_profile(item_id, history_limit)
+    enhancement_key = None
+    if enhancement is not None:
+        if enhancement == "unknown":
+            enhancement_key = "unknown"
+        else:
+            try:
+                parsed_enhancement = int(enhancement)
+            except (TypeError, ValueError, OverflowError):
+                raise HTTPException(400, "Некорректный уровень заточки") from None
+            if parsed_enhancement < 0:
+                raise HTTPException(400, "Некорректный уровень заточки")
+            enhancement_key = str(parsed_enhancement)
+    result = await module.item_profile(item_id, history_limit, enhancement_key)
     if not result.get("available"):
         raise HTTPException(404, "Предмет ещё не встречался на аукционе")
     return result
