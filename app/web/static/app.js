@@ -461,9 +461,10 @@ function questRowTitle(row) {
 function renderQuest(data) {
   const s = data.state || { active: false };
   const details = [];
-  if (s.event_type) details.push(metric("Тип этапа", escapeHtml(questKindLabel(s.event_type))));
-  if (s.title) details.push(metric("Событие", escapeHtml(s.title)));
-  if (s.territory) details.push(metric("Местность", escapeHtml(s.territory)));
+  // metric() already escapes its arguments; escaping here as well would show "&amp;".
+  if (s.event_type) details.push(metric("Тип этапа", questKindLabel(s.event_type)));
+  if (s.title) details.push(metric("Событие", s.title));
+  if (s.territory) details.push(metric("Местность", s.territory));
   if (s.participant_count !== null && s.participant_count !== undefined) {
     details.push(metric("Участников", numberText(s.participant_count)));
   }
