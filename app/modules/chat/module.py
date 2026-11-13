@@ -97,6 +97,17 @@ class ChatModule(BaseModule):
                 "SELECT sender_login, COALESCE(sent_at, received_at) AS observed_at "
                 "FROM chat_messages ORDER BY observed_at, room, message_id"
             ).fetchall()
+            await self.ctx.core_db.add_players(
+                {
+                    row["sender_login"]: row["display_name"]
+                    for row in db.execute(
+                        "SELECT sender_login, MAX(display_name) AS display_name FROM chat_messages "
+                        "GROUP BY sender_login"
+                    ).fetchall()
+                },
+                self.module_id,
+                record_activity=False,
+            )
             await self.ctx.core_db.replace_player_activity(
                 [(row["sender_login"], row["observed_at"]) for row in messages],
                 self.module_id,
