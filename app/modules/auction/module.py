@@ -18,6 +18,7 @@ class AuctionModule(BaseModule):
     PRICE_MOVEMENT_MIN_POINTS = 3
     PRICE_MOVEMENT_LIMIT = 5
     PRICE_MOVEMENT_WINDOW_DAYS = 7
+    THEORETICAL_REVENUE_LIMIT = 10
 
     def __init__(self, ctx: ModuleContext):
         super().__init__(ctx)
@@ -928,6 +929,68 @@ class AuctionModule(BaseModule):
             "history_point_count": history_point_count,
         }
 
+    @staticmethod
+    def _commission_percent(value: Any) -> float | None:
+        """Return a valid configured sale-commission percentage, if known."""
+        if not is_number(value):
+            return None
+        percent = float(value)
+        if not math.isfinite(percent) or percent < 0:
+            return None
+        return percent
+
+    def _build_theoretical_revenue_ranking(
+        self, commission_percent: float | None
+    ) -> dict[str, Any]:
+        """Rank sellers by net proceeds if every currently active priced lot sold."""
+        if commission_percent is None:
+            return {"available": False, "commission_percent": None, "players": []}
+
+        rows = self.db.db.execute(
+            """SELECT seller_login,
+                      MAX(NULLIF(seller_name,'')) AS seller_name,
+                      COUNT(*) AS active_lots,
+                      SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                               THEN 1 ELSE 0 END) AS priced_lots,
+                      SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                               THEN price ELSE 0 END) AS gross_revenue,
+                      SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                               THEN CAST(CAST(price AS REAL) * ? / 100 AS INTEGER)
+                               ELSE 0 END) AS sales_commission
+               FROM auction_lots_current
+               WHERE active=1 AND seller_login IS NOT NULL
+               GROUP BY seller_login
+               HAVING priced_lots>0""",
+            (commission_percent,),
+        ).fetchall()
+
+        players = []
+        for row in rows:
+            gross_revenue = row["gross_revenue"] or 0
+            sales_commission = int(row["sales_commission"] or 0)
+            players.append({
+                "seller_login": row["seller_login"],
+                "seller_name": row["seller_name"] or row["seller_login"],
+                "active_lots": int(row["active_lots"] or 0),
+                "priced_lots": int(row["priced_lots"] or 0),
+                "gross_revenue": gross_revenue,
+                "sales_commission": sales_commission,
+                "net_revenue": gross_revenue - sales_commission,
+            })
+
+        players.sort(
+            key=lambda player: (
+                -float(player["net_revenue"]),
+                -float(player["gross_revenue"]),
+                str(player["seller_login"]).casefold(),
+            )
+        )
+        return {
+            "available": True,
+            "commission_percent": commission_percent,
+            "players": players[:self.THEORETICAL_REVENUE_LIMIT],
+        }
+
     async def player_profile(self, login: str) -> dict[str, Any]:
         normalized = valid_login(login)
         if not normalized:
@@ -960,16 +1023,34 @@ class AuctionModule(BaseModule):
                             "item_id": payload.get("i"), "quantity": payload.get("n"),
                             "price": payload.get("p"), "enhancement": payload.get("en")})
         active_count = sum(1 for lot in lots if lot.get("active"))
+        commission_row = self.db.db.execute(
+            "SELECT com_value FROM auction_config WHERE singleton_id=1"
+        ).fetchone()
+        commission_percent = self._commission_percent(
+            commission_row["com_value"] if commission_row else None
+        )
         disappeared = self.db.db.execute(
             """SELECT COUNT(*) AS disappeared_lots,
                       SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0 THEN 1 ELSE 0 END)
                         AS priced_disappeared_lots,
                       SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0 THEN price ELSE 0 END)
-                        AS estimated_gross_revenue
+                        AS estimated_gross_revenue,
+                      SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                               THEN CAST(CAST(price AS REAL) * ? / 100 AS INTEGER)
+                               ELSE 0 END) AS estimated_sales_commission
                FROM auction_lots_current
                WHERE seller_login=? AND active=0""",
-            (normalized,),
+            (commission_percent, normalized),
         ).fetchone()
+        estimated_gross_revenue = disappeared["estimated_gross_revenue"] or 0
+        estimated_sales_commission = (
+            int(disappeared["estimated_sales_commission"] or 0)
+            if commission_percent is not None else None
+        )
+        estimated_net_revenue = (
+            estimated_gross_revenue - estimated_sales_commission
+            if estimated_sales_commission is not None else None
+        )
         return {
             "available": bool(lots or history),
             "stats": {
@@ -978,7 +1059,10 @@ class AuctionModule(BaseModule):
                 "lot_observations": len(history),
                 "disappeared_lots": int(disappeared["disappeared_lots"] or 0),
                 "priced_disappeared_lots": int(disappeared["priced_disappeared_lots"] or 0),
-                "estimated_gross_revenue": disappeared["estimated_gross_revenue"] or 0,
+                "estimated_gross_revenue": estimated_gross_revenue,
+                "sales_commission_percent": commission_percent,
+                "estimated_sales_commission": estimated_sales_commission,
+                "estimated_net_revenue": estimated_net_revenue,
             },
             "lots": lots,
             "history": history,
@@ -1103,11 +1187,16 @@ class AuctionModule(BaseModule):
             for key in ("hours_json", "bonus_json"):
                 try: config[key.removesuffix("_json")] = json.loads(config.pop(key))
                 except (ValueError, TypeError): config[key.removesuffix("_json")] = None
+        commission_percent = self._commission_percent(
+            config.get("com_value") if config else None
+        )
+        theoretical_revenue = self._build_theoretical_revenue_ranking(commission_percent)
         for item in items:
             try: item["stats"] = json.loads(item.pop("stats_json"))
             except (ValueError, TypeError): item["stats"] = None
         return {"kind": "auction", "counts": counts, "config": config, "items": items,
                 "lots": lots, "price_points": price_points, "price_movers": price_movers,
+                "theoretical_revenue": theoretical_revenue,
                 "reference_values": reference_values}
 
 

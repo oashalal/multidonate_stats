@@ -41,6 +41,29 @@ function renderAuctionPriceMovementTable(rows, emptyText) {
   ], rows || [], emptyText);
 }
 
+function renderAuctionRevenueRanking(ranking) {
+  if (!ranking?.available) {
+    return empty(
+      "Рейтинг пока недоступен",
+      "Ставка комиссии с продажи ещё не получена из общих настроек аукциона."
+    );
+  }
+  return table([
+    {
+      label: "Игрок",
+      render: row => '<button type="button" class="text-link" data-player="' +
+        escapeHtml(row.seller_login) + '">' + escapeHtml(row.seller_name || row.seller_login) +
+        '</button><small class="cell-sub">@' + escapeHtml(row.seller_login) + '</small>',
+    },
+    { label: "Лотов с ценой / всего", render: row => numberText(row.priced_lots) + " / " + numberText(row.active_lots) },
+    { label: "До комиссии", render: row => numberText(row.gross_revenue) },
+    { label: "Комиссия", render: row => numberText(row.sales_commission) },
+    {
+      label: "После комиссии",
+      render: row => '<strong>' + escapeHtml(numberText(row.net_revenue)) + '</strong>',
+    },
+  ], ranking.players || [], "Пока нет активных лотов с известной ценой.");
+}
 function renderAuction(data) {
   const counts = data.counts || {};
   const movers = data.price_movers || {};
@@ -62,6 +85,11 @@ function renderAuction(data) {
   html += '</div>';
   html += '<div id="auction-item-results" class="auction-item-results">' + empty("Загружаем список предметов…") + '</div>';
   html += '<div id="auction-item-profile" class="auction-item-profile">' + empty("Выбери предмет", "Здесь появятся текущие цены и история наблюдений; заточка отображается, когда она встречалась у предмета.") + '</div></section>';
+
+  const revenueRanking = data.theoretical_revenue || {};
+  html += '<section class="panel content-panel auction-revenue-ranking"><div class="panel-head"><div><h2>Теоретическая выручка игроков</h2><p>Сумма текущих активных лотов после комиссии, если все они будут куплены</p></div><span class="count-chip">Топ 10</span></div>';
+  html += renderAuctionRevenueRanking(revenueRanking);
+  html += '<p class="auction-history-note">Цена учитывается за весь лот. Комиссия с продажи вычитается отдельно для каждого лота по действующей ставке; невозвратный сбор за выставление не включён. Это потенциальная, а не фактически полученная выручка.</p></section>';
 
   html += '<div class="chat-ranking-grid auction-price-movers">';
   html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подорожали</h2><p>Рост за 7 дней: от первой точки внутри периода до последней · минимум ' +
