@@ -585,6 +585,8 @@ function renderActivityChart(points, mode = "day", valueKey = "messages", subjec
 
 function renderChat(data) {
   const counts = data.counts || {};
+  const wordRows = data.top_words || [];
+  const wordIndex = data.word_index || {};
   const senderRows = data.top_senders || [];
   const pingRows = data.top_pinged || [];
   const recentRows = data.recent_messages || [];
@@ -604,6 +606,27 @@ function renderChat(data) {
         ${renderActivityChart(data.hourly_timeline, "hour", "messages", "Количество публичных сообщений")}
       </section>
     </div>
+    <section class="panel content-panel chat-word-panel">
+      <div class="panel-head">
+        <div><h2>Наиболее частые слова</h2><p>Все сохранённые публичные сообщения города и шахты · регистр не учитывается</p></div>
+        <span class="count-chip">${wordIndex.indexed_at ? `Индекс: ${escapeHtml(dateText(wordIndex.indexed_at))}` : "Индекс ещё не создан"}</span>
+      </div>
+      <div class="chat-word-search">
+        <input id="chat-word-search-input" class="chat-word-search-input" type="search" maxlength="128"
+          placeholder="Найти слово и узнать число вхождений" autocomplete="off" spellcheck="false">
+        <div id="chat-word-search-result" class="chat-word-search-result" aria-live="polite">
+          ${wordIndex.indexed_at ? "Введите одно слово или выберите его из таблицы." : "Индекс будет создан после очередного успешного цикла сбора чата."}
+        </div>
+      </div>
+      ${table([
+        { label: "Слово", render: row => `<button type="button" class="text-link chat-word-pick" data-chat-word="${escapeHtml(row.word)}">${escapeHtml(row.word)}</button>` },
+        { label: "Вхождений", render: row => numberText(row.total_count) },
+        { label: "Город", render: row => numberText(row.city_count) },
+        { label: "Шахта", render: row => numberText(row.mine_count) },
+        { label: "Сообщений", render: row => numberText(row.message_count) },
+      ], wordRows, "Слова появятся после первой индексации.")}
+      <p class="chat-word-index-note">Индекс обновляется примерно раз в ${numberText(Math.round((wordIndex.interval_seconds || 900) / 60))} мин. Поиск читает готовые счётчики и не пересчитывает историю сообщений.</p>
+    </section>
     <div class="chat-ranking-grid">
       <section class="panel content-panel">
         <div class="panel-head"><div><h2>Самые активные авторы</h2><p>Игроки по количеству отправленных сообщений</p></div></div>
@@ -634,6 +657,54 @@ function renderChat(data) {
       ], recentRows, "Пока нет сохранённых сообщений.")}
     </section>
   `;
+}
+
+function bindChatWordSearch(root) {
+  const input = $("#chat-word-search-input", root);
+  const result = $("#chat-word-search-result", root);
+  if (!input || !result) return;
+
+  let timer = null;
+  let sequence = 0;
+  const search = async () => {
+    const value = input.value.trim();
+    const requestSequence = ++sequence;
+    if (!value) {
+      result.textContent = "Введите одно слово для поиска.";
+      return;
+    }
+    result.textContent = "Ищем в готовом индексе…";
+    try {
+      const found = await api(`/api/modules/chat/words?word=${encodeURIComponent(value)}`);
+      if (requestSequence !== sequence) return;
+      if (!found.indexed_at) {
+        result.textContent = "Индекс ещё не построен. Он появится после очередного цикла сбора.";
+      } else if (!found.found) {
+        result.textContent = `Слово «${found.word}» не найдено в сохранённых сообщениях (на момент индексации).`;
+      } else {
+        result.textContent = `«${found.word}»: ${numberText(found.total_count)} вхождений · город: ${numberText(found.city_count)} · шахта: ${numberText(found.mine_count)} · в ${numberText(found.message_count)} сообщениях.`;
+      }
+    } catch (error) {
+      if (requestSequence === sequence) result.textContent = error.message || "Не удалось выполнить поиск.";
+    }
+  };
+
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(search, 250);
+  });
+  input.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      clearTimeout(timer);
+      search();
+    }
+  });
+  root.querySelectorAll("[data-chat-word]").forEach(button => {
+    button.addEventListener("click", () => {
+      input.value = button.dataset.chatWord || "";
+      search();
+    });
+  });
 }
 
 function renderActivityOverview(data) {
@@ -754,6 +825,7 @@ async function loadModuleData(moduleId) {
     html += renderModuleContent(moduleId, data);
     contentBox.innerHTML = html;
     if (moduleId === "auction") window.auctionItemStats.bind(contentBox);
+    if (moduleId === "chat") bindChatWordSearch(contentBox);
     if (moduleId === "mine") {
       contentBox.querySelectorAll("[data-mine-expand]").forEach(button => {
         button.addEventListener("click", () => {

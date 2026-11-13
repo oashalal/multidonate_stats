@@ -193,6 +193,73 @@ class ChatModuleTests(unittest.TestCase):
         with self.assertRaisesRegex(GameApiError, r"city:.*403.*mine:.*429"):
             asyncio.run(self.module.collect_once())
 
+    def test_word_tokenizer_normalizes_case_and_handles_cyrillic_and_punctuation(self):
+        self.assertEqual(
+            ChatModule._tokenize_words("ПРИВЕТ, привет! Ёлка 42 foo_bar"),
+            ["привет", "привет", "ёлка", "foo", "bar"],
+        )
+
+    def test_word_index_counts_occurrences_by_room_and_exact_search_uses_index(self):
+        rows = [
+            ("city", "w1", "alpha", "Alpha", "Привет, мир! привет", "general", None, "2026-11-13T10:00:00+00:00"),
+            ("mine", "w2", "beta", "Beta", "МИР и привет", "general", None, "2026-11-13T10:01:00+00:00"),
+            ("city", "w3", "alpha", "Alpha", "привет мир", "general", None, "2026-11-13T10:02:00+00:00"),
+        ]
+        self.module.db.db.executemany(
+            """INSERT INTO chat_messages(
+                   room,message_id,sender_login,display_name,message_text,
+                   message_kind,sent_at,received_at
+               ) VALUES(?,?,?,?,?,?,?,?)""",
+            rows,
+        )
+        self.module.db.db.commit()
+        indexed_at = datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc)
+        self.module._rebuild_word_index(indexed_at)
+
+        result = self.module.search_word("ПРИВЕТ!")
+        self.assertEqual(result["word"], "привет")
+        self.assertEqual(result["total_count"], 4)
+        self.assertEqual(result["city_count"], 3)
+        self.assertEqual(result["mine_count"], 1)
+        self.assertEqual(result["message_count"], 3)
+        self.assertTrue(result["found"])
+
+        dashboard = asyncio.run(self.module.normalized_view(20))
+        self.assertEqual(dashboard["word_index"]["indexed_at"], indexed_at.isoformat(timespec="milliseconds"))
+        self.assertEqual(dashboard["word_index"]["unique_words"], 3)
+        self.assertEqual(dashboard["top_words"][0]["word"], "привет")
+
+    def test_word_index_rebuild_obeys_configured_interval(self):
+        self.module.word_index_interval_seconds = 900
+        start = datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc)
+        self.assertTrue(self.module._maybe_rebuild_word_index(start))
+        self.assertFalse(self.module._maybe_rebuild_word_index(start + timedelta(seconds=899)))
+        self.assertTrue(self.module._maybe_rebuild_word_index(start + timedelta(seconds=900)))
+
+    def test_word_search_api_reads_precomputed_counts_and_validates_single_word(self):
+        self.module._rebuild_word_index(datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc))
+
+        class Registry:
+            def all(inner_self):
+                return [self.module]
+
+            def get(inner_self, module_id):
+                return self.module if module_id == "chat" else None
+
+        app = FastAPI()
+        app.include_router(public_router)
+        app.state.module_registry = Registry()
+        client = TestClient(app)
+        try:
+            with patch.object(self.module, "_rebuild_word_index", side_effect=AssertionError("request must not reindex")):
+                response = client.get("/api/modules/chat/words?word=hello")
+                invalid = client.get("/api/modules/chat/words?word=hello%20world")
+        finally:
+            client.close()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_count"], 0)
+        self.assertEqual(invalid.status_code, 400)
+
     def test_hourly_timeline_contains_24_utc_buckets(self):
         now = datetime.now(timezone.utc)
         current_hour = now.replace(minute=0, second=0, microsecond=0)
