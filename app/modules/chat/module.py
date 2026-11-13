@@ -24,6 +24,68 @@ MENTION_RE = re.compile(
 )
 WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 MAX_WORD_LENGTH = 64
+WORD_INDEX_VERSION = "2"
+# Frequent Russian function words: prepositions, pronouns, conjunctions,
+# particles and high-frequency adverbs/discourse fillers.
+STOP_WORDS = frozenset("""
+а абы ага аж ажно али алло аминь ан нет? 
+без безо близ близко благодаря вопреки ввиду вместо вне внутрь вокруг возле
+вниз вверху вверх вдоль взамен вместе вместо внутри вне вслед вследствие
+вроде во возле вокруг вот в вблизи вглубь вдали везде где где-то да даже
+для до другой другие другое другой других каждого каждый каким какие какой
+какая какое каких как кому кого кем кем-то кое-кто когда куда куда-то который
+которая которое которые которых которым которым-то которую которым-то
+кто кто-то чей чья чьё чье чьи чьих чьим чью
+из из-за из-под изо или именно им ими им-то иной иные иное иных
+к ко как будто ква куда кудысь
+меж между мимо может мол мол-де молча молчу мол
+на над надо надобно назло накануне наподобие насчёт насчет не невзирая
+недалеко несмотря ни нигде никак никого никому никем никогда никому
+никуда ним ними нисколько но ну
+о об обо около от ото откуда оттого отчего опять
+перед передо по под подо подобно после позади помимо поперёк поперек
+посредством потому поэтому при про прочь пусть ради
+с согласно сквозь среди сравнительно сзади сколько столько так также
+там туда тут туда-сюда тоже только точь-в-точь
+у уж уже
+хотя хоть
+через чрез что чтобы чтоб
+я меня мне мной мною
+ты тебя тебе тобой тобою
+он она оно они мы вы себя себе собой собою
+его её ее ему ей им их ими них ним него неё нее ней нею
+нас нам нами вас вам вами
+мой моя моё мое мои моего моей моему моим моими моих мою
+твой твоя твоё твое твои твоего твоей твоему твоим твоими твоих твою
+свой своя своё свое свои своего своей своему своим своими своих свою
+наш наша наше наши нашего нашей нашему нашим нашими наших нашу
+ваш ваша ваше ваши вашего вашей вашему вашим вашими ваших вашу
+этот эта это эти этого этой этому этим этими этих эту
+тот та то те того той тому тем теми тех ту
+такой такая такое такие такого такой такому таким такими таких такую
+весь вся всё все всего всей всему всем всеми всех всю
+сам сама само сами самого самой самому самим самими самих саму
+самый самая самое самые самого самой самому самым самыми самых самую
+каждый каждая каждое каждые каждого каждой каждому каждым каждыми каждых каждую
+любой любая любое любые любого любой любому любым любыми любых любую
+некоторый некоторая некоторое некоторые некоторого некоторой некоторому некоторым
+некоторыми некоторых некоторую
+иной иная иное иные иного иной иному иным иными иных иную
+который которая которое которые которого которой которому которым которыми которых которую
+какой какая какое какие какого какой какому каким какими каких какую
+кто что чей чья чьё чье чьи чего чему чем чем-то
+там тут здесь сюда туда оттуда отсюда всюду везде нигде
+где куда откуда когда зачем почему отчего как так эдак этак
+здесь теперь сейчас сегодня вчера завтра тогда потом раньше позже скоро
+всегда никогда часто редко иногда обычно постоянно сразу опять снова вновь
+уже ещё еще очень слишком довольно почти совсем совершенно абсолютно просто
+вообще также тоже только даже лишь исключительно именно примерно около
+возможно наверное наверняка конечно естественно обязательно вероятно
+пожалуй типа вроде короче значит ладно ну вот ага угу
+бы б ли же ведь уж же да нет не ни
+и или либо но однако зато а также потому поэтому чтобы если когда пока
+хоть хотя словно будто как будто
+""".split())
 
 
 class ChatModule(BaseModule):
@@ -225,16 +287,17 @@ class ChatModule(BaseModule):
         normalized = unicodedata.normalize("NFKC", text).casefold()
         return [
             token for token in WORD_RE.findall(normalized)
-            if 0 < len(token) <= MAX_WORD_LENGTH
+            if 0 < len(token) <= MAX_WORD_LENGTH and token not in STOP_WORDS
         ]
 
     @classmethod
     def _normalize_word_query(cls, value: str) -> str:
-        """Accept a single word (surrounding punctuation is ignored)."""
+        """Normalize a single token, retaining stopwords for a helpful search response."""
         if not isinstance(value, str):
             raise ValueError("Нужно указать одно слово")
-        tokens = cls._tokenize_words(value)
-        if len(tokens) != 1:
+        normalized = unicodedata.normalize("NFKC", value).casefold()
+        tokens = WORD_RE.findall(normalized)
+        if len(tokens) != 1 or len(tokens[0]) > MAX_WORD_LENGTH:
             raise ValueError("Поиск поддерживает одно слово без пробелов")
         return tokens[0]
 
@@ -268,6 +331,11 @@ class ChatModule(BaseModule):
                    ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
                 (indexed_at_text,),
             )
+            db.execute(
+                """INSERT INTO chat_meta(key,value) VALUES('word_index_version',?)
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                (WORD_INDEX_VERSION,),
+            )
             db.commit()
         except Exception:
             db.rollback()
@@ -280,6 +348,13 @@ class ChatModule(BaseModule):
         if current.tzinfo is None:
             current = current.replace(tzinfo=timezone.utc)
         current = current.astimezone(timezone.utc)
+        version_row = self.db.db.execute(
+            "SELECT value FROM chat_meta WHERE key='word_index_version'"
+        ).fetchone()
+        if version_row is None or version_row["value"] != WORD_INDEX_VERSION:
+            self._rebuild_word_index(current)
+            return True
+
         row = self.db.db.execute(
             "SELECT value FROM chat_meta WHERE key='word_indexed_at'"
         ).fetchone()
@@ -319,12 +394,26 @@ class ChatModule(BaseModule):
     def search_word(self, value: str) -> dict[str, Any]:
         """Return exact frequency from the precomputed index, without scanning messages."""
         word = self._normalize_word_query(value)
+        indexed = self.db.db.execute(
+            "SELECT value FROM chat_meta WHERE key='word_indexed_at'"
+        ).fetchone()
+        if word in STOP_WORDS:
+            return {
+                "word": word,
+                "total_count": 0,
+                "city_count": 0,
+                "mine_count": 0,
+                "message_count": 0,
+                "found": False,
+                "excluded": True,
+                "reason": "Служебные слова исключены из статистики",
+                "indexed_at": indexed["value"] if indexed else None,
+            }
         row = self.db.db.execute(
             """SELECT word,total_count,city_count,mine_count,message_count
                FROM chat_word_counts WHERE word=? COLLATE NOCASE""",
             (word,),
         ).fetchone()
-        indexed = self.db.db.execute("SELECT value FROM chat_meta WHERE key='word_indexed_at'").fetchone()
         values = dict(row) if row else {
             "word": word, "total_count": 0, "city_count": 0, "mine_count": 0, "message_count": 0,
         }

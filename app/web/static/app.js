@@ -608,7 +608,7 @@ function renderChat(data) {
     </div>
     <section class="panel content-panel chat-word-panel">
       <div class="panel-head">
-        <div><h2>Наиболее частые слова</h2><p>Все сохранённые публичные сообщения города и шахты · регистр не учитывается</p></div>
+        <div><h2>Наиболее частые слова</h2><p>Предлоги, местоимения, частицы и частые наречия исключены · регистр не учитывается</p></div>
         <span class="count-chip">${wordIndex.indexed_at ? `Индекс: ${escapeHtml(dateText(wordIndex.indexed_at))}` : "Индекс ещё не создан"}</span>
       </div>
       <div class="chat-word-search">
@@ -679,6 +679,8 @@ function bindChatWordSearch(root) {
       if (requestSequence !== sequence) return;
       if (!found.indexed_at) {
         result.textContent = "Индекс ещё не построен. Он появится после очередного цикла сбора.";
+      } else if (found.excluded) {
+        result.textContent = `«${found.word}» — служебное слово, оно исключено из индекса.`;
       } else if (!found.found) {
         result.textContent = `Слово «${found.word}» не найдено в сохранённых сообщениях (на момент индексации).`;
       } else {

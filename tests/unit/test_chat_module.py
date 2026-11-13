@@ -226,8 +226,32 @@ class ChatModuleTests(unittest.TestCase):
 
         dashboard = asyncio.run(self.module.normalized_view(20))
         self.assertEqual(dashboard["word_index"]["indexed_at"], indexed_at.isoformat(timespec="milliseconds"))
-        self.assertEqual(dashboard["word_index"]["unique_words"], 3)
+        self.assertEqual(dashboard["word_index"]["unique_words"], 2)
         self.assertEqual(dashboard["top_words"][0]["word"], "привет")
+
+    def test_tokenizer_excludes_prepositions_pronouns_particles_and_common_adverbs(self):
+        text = "не в я на к у и он она мне это там тут уже очень просто игрок игроки"
+        self.assertEqual(
+            ChatModule._tokenize_words(text),
+            ["игрок", "игроки"],
+        )
+
+    def test_stopword_search_is_reported_as_excluded_and_index_version_forces_rebuild(self):
+        self.module.word_index_interval_seconds = 900
+        start = datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc)
+        self.module._rebuild_word_index(start)
+        self.assertFalse(self.module._maybe_rebuild_word_index(start + timedelta(seconds=10)))
+
+        self.module.db.db.execute(
+            "UPDATE chat_meta SET value='1' WHERE key='word_index_version'"
+        )
+        self.module.db.db.commit()
+        self.assertTrue(self.module._maybe_rebuild_word_index(start + timedelta(seconds=11)))
+
+        result = self.module.search_word("НЕ!")
+        self.assertTrue(result["excluded"])
+        self.assertFalse(result["found"])
+        self.assertEqual(result["total_count"], 0)
 
     def test_word_index_rebuild_obeys_configured_interval(self):
         self.module.word_index_interval_seconds = 900
