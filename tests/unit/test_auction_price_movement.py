@@ -80,7 +80,7 @@ class AuctionPriceMovementRankingTests(unittest.TestCase):
         self.assertEqual(result["decreased"][0]["item_id"], "down_60")
         self.assertNotIn("down_10", [row["item_id"] for row in result["decreased"]])
 
-    def test_movers_use_start_point_inside_seven_day_window(self):
+    def test_movers_use_state_at_start_of_seven_day_window(self):
         async def run():
             temp = tempfile.TemporaryDirectory()
             root = Path(temp.name)
@@ -117,11 +117,13 @@ class AuctionPriceMovementRankingTests(unittest.TestCase):
 
                 mover = next(row for row in view["price_movers"]["increased"])
                 profile = await auction.item_profile("sword", enhancement_key="0")
-                self.assertEqual(mover["first_price"], 100.0)
+                # The 50.0 sample (11-03) is the latest one at or before the window start
+                # (11-06T12:00), so it is the price the position had when the window opened.
+                self.assertEqual(mover["first_price"], 50.0)
                 self.assertEqual(mover["last_price"], 150.0)
                 self.assertEqual(
                     mover["first_observed_at"],
-                    "2026-11-06T12:02:00.000+00:00",
+                    "2026-11-03T12:00:00.000+00:00",
                 )
                 self.assertEqual(mover["point_count"], 4)
                 self.assertEqual(profile["history_point_count"], mover["point_count"])

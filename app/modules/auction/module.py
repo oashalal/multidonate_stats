@@ -22,6 +22,7 @@ class AuctionModule(BaseModule):
 
     def __init__(self, ctx: ModuleContext):
         super().__init__(ctx)
+        self._empty_lots_streak = 0
         self.interval_seconds = settings.auction_interval_seconds
 
     async def on_initialize(self) -> None:
@@ -322,6 +323,14 @@ class AuctionModule(BaseModule):
             )
 
         lots = data.get("lots")
+        if isinstance(lots, list) and not lots and self._lots_wipe_pending(db):
+            # A single empty list while lots were active is more likely a transient or
+            # partial API answer than a market with zero listings. Keep the previous state
+            # (otherwise every lot looks "sold" and a zero-lot sample is recorded); a
+            # second consecutive empty answer is accepted as real.
+            lots = None
+        elif isinstance(lots, list):
+            self._empty_lots_streak = 0
         if isinstance(lots, list):
             # This endpoint returns the current marketplace list. Keep disappeared
             # lots for historical profiling, but do not present them as still active.
@@ -336,7 +345,7 @@ class AuctionModule(BaseModule):
             }
             affected_item_ids = previous_active_items | current_item_ids
             db.execute("UPDATE auction_lots_current SET active=0")
-            sellers: dict[str, str] = {};
+            sellers: dict[str, str] = {}
             for lot in lots:
                 if not isinstance(lot, dict) or lot.get("id") is None:
                     continue
@@ -412,7 +421,7 @@ class AuctionModule(BaseModule):
         for item_id in sorted(item_ids):
             current = db.execute(
                 """SELECT COUNT(*) AS lot_count,
-                          COALESCE(SUM(COALESCE(quantity, 1)), 0) AS total_quantity,
+                          COALESCE(SUM(COALESCE(NULLIF(quantity,0),1)), 0) AS total_quantity,
                           SUM(CASE WHEN price IS NOT NULL THEN CAST(price AS REAL) ELSE 0 END)
                             / NULLIF(SUM(CASE WHEN price IS NOT NULL THEN COALESCE(NULLIF(quantity, 0), 1) ELSE 0 END), 0)
                             AS average_price,
@@ -492,7 +501,7 @@ class AuctionModule(BaseModule):
                 enhancement = None if enhancement_key == "unknown" else int(enhancement_key)
                 current = db.execute(
                     """SELECT COUNT(*) AS lot_count,
-                              COALESCE(SUM(COALESCE(quantity,1)),0) AS total_quantity,
+                              COALESCE(SUM(COALESCE(NULLIF(quantity,0),1)),0) AS total_quantity,
                               SUM(CASE WHEN price IS NOT NULL THEN CAST(price AS REAL) ELSE 0 END)
                                 / NULLIF(SUM(CASE WHEN price IS NOT NULL
                                                   THEN COALESCE(NULLIF(quantity,0),1) ELSE 0 END),0)
@@ -541,6 +550,16 @@ class AuctionModule(BaseModule):
                         sample["min_price"], sample["max_price"], observed_at, observed_at,
                     ),
                 )
+
+    def _lots_wipe_pending(self, db: Any) -> bool:
+        """True when an empty lot list should be ignored once (active lots exist)."""
+        has_active = db.execute(
+            "SELECT 1 FROM auction_lots_current WHERE active=1 LIMIT 1"
+        ).fetchone()
+        if not has_active:
+            return False
+        self._empty_lots_streak += 1
+        return self._empty_lots_streak < 2
 
     @staticmethod
     def _build_price_movement_rankings(
@@ -702,7 +721,7 @@ class AuctionModule(BaseModule):
             placeholders = ",".join("?" for _ in item_ids)
             enhancement_rows = db.execute(
                 f"""SELECT item_id,enhancement,COUNT(*) AS active_lots,
-                           COALESCE(SUM(COALESCE(quantity,1)),0) AS total_quantity,
+                           COALESCE(SUM(COALESCE(NULLIF(quantity,0),1)),0) AS total_quantity,
                            SUM(CASE WHEN price IS NOT NULL THEN CAST(price AS REAL) ELSE 0 END)
                              / NULLIF(SUM(CASE WHEN price IS NOT NULL
                                                THEN COALESCE(NULLIF(quantity,0),1) ELSE 0 END),0)
@@ -815,7 +834,7 @@ class AuctionModule(BaseModule):
             item["stats"] = None
 
         current_sql = """SELECT COUNT(*) AS lot_count,
-                                COALESCE(SUM(COALESCE(quantity,1)),0) AS total_quantity,
+                                COALESCE(SUM(COALESCE(NULLIF(quantity,0),1)),0) AS total_quantity,
                                 SUM(CASE WHEN price IS NOT NULL THEN CAST(price AS REAL) ELSE 0 END)
                                   / NULLIF(SUM(CASE WHEN price IS NOT NULL
                                                     THEN COALESCE(NULLIF(quantity,0),1) ELSE 0 END),0)
@@ -1153,13 +1172,18 @@ class AuctionModule(BaseModule):
                    GROUP BY item_id,enhancement_key
                ),
                start_candidates AS (
+                   -- Samples are written only when the state changes, so the price at the
+                   -- window start is the latest sample at or before it. Only when the position
+                   -- appeared later does the earliest in-window sample become the baseline.
                    SELECT id,item_id,enhancement_key,
                           ROW_NUMBER() OVER (
                               PARTITION BY item_id,enhancement_key
-                              ORDER BY julianday(observed_at) ASC,id ASC
+                              ORDER BY CASE WHEN julianday(observed_at)<=julianday(?) THEN 0 ELSE 1 END,
+                                       CASE WHEN julianday(observed_at)<=julianday(?)
+                                            THEN -julianday(observed_at) ELSE julianday(observed_at) END,
+                                       id ASC
                           ) AS start_rank
                    FROM valid_samples
-                   WHERE julianday(observed_at)>=julianday(?)
                ),
                latest_candidates AS (
                    SELECT id,item_id,enhancement_key,
@@ -1193,6 +1217,7 @@ class AuctionModule(BaseModule):
                FROM selected
                ORDER BY item_id,enhancement_key,observed_at,id,edge""",
             (
+                window_start,
                 window_start,
                 self.PRICE_MOVEMENT_MIN_POINTS,
                 self.PRICE_MOVEMENT_MIN_POINTS,

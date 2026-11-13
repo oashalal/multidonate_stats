@@ -146,6 +146,9 @@ class NormalizedModuleTests(unittest.TestCase):
             self.assertEqual(len(changed_profile["history"]), 3)
 
             # When the listing disappears, the current state becomes zero and the chart records it.
+            # A single empty answer is treated as transient; the second one is accepted.
+            await auction._ingest_auction({"lots": []})
+            self.assertEqual((await auction.item_profile("gladius"))["current"]["lot_count"], 2)
             await auction._ingest_auction({"lots": []})
             ended = await auction.item_profile("gladius")
             self.assertEqual(ended["current"]["lot_count"], 0)
