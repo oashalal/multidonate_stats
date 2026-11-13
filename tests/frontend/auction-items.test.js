@@ -12,7 +12,7 @@ function loadAuctionRenderer() {
     "utf8",
   );
   const sandbox = {
-    window: {},
+    window: { activityChartUtils: require("../../app/web/static/activity-chart-utils.js") },
     numberText: value => String(value ?? 0),
     metric: (label, value) => `<div>${label}: ${value}</div>`,
     empty: title => `<div>${title}</div>`,
@@ -51,4 +51,11 @@ test("seller revenue ranking stays hidden while auction market sections render",
   assert.ok(!html.includes("Теоретическая выручка игроков"), html);
   assert.ok(!html.includes("seller_should_stay_hidden"), html);
   assert.ok(!html.includes("Hidden Seller"), html);
+});
+
+test("auction item charts offer a last-hour period", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.render({});
+  assert.ok(html.includes('data-auction-chart-period="hour"'), html);
+  assert.ok(html.includes("За последний час"), html);
 });

@@ -63,3 +63,13 @@ test("unknown periods and invalid clocks safely fall back to all history", () =>
   assert.deepEqual(filterHistoryByPeriod(history, "day", Number.NaN), history);
   assert.deepEqual(filterHistoryByPeriod(null, "day", 0), []);
 });
+
+test("hour period keeps only points from the last 60 minutes, including the boundary", () => {
+  const now = Date.parse("2026-11-14T00:00:00Z");
+  const history = [
+    { id: "older", observed_at: new Date(now - 60 * 60 * 1000 - 1).toISOString() },
+    { id: "boundary", observed_at: new Date(now - 60 * 60 * 1000).toISOString() },
+    { id: "recent", observed_at: new Date(now - 5 * 60 * 1000).toISOString() },
+  ];
+  assert.deepEqual(filterHistoryByPeriod(history, "hour", now).map(row => row.id), ["boundary", "recent"]);
+});

@@ -171,6 +171,7 @@ function renderAuctionCharts(profile, period = "all") {
     ["all", "За всё время"],
     ["week", "За неделю"],
     ["day", "За день"],
+    ["hour", "За последний час"],
   ];
 
   let html = '<div class="auction-charts"><div class="auction-chart-toolbar">';
@@ -198,7 +199,7 @@ function renderAuctionCharts(profile, period = "all") {
     html += empty("Исторические срезы пока не накоплены", "Графики начнут строиться после первого успешного сбора этой версии. Старые наблюдения не содержали временных агрегатов.");
   }
 
-  html += '<p class="auction-history-note">Период «За неделю» включает последние 7 суток, «За день» — последние 24 часа. Средний уровень заточки рассчитан по лотам, для которых уровень известен; объявления без значения не считаются за +0. Это история наблюдений за выставленными лотами, а не история завершённых сделок. Одинаковые состояния не дублируются.</p></div>';
+  html += '<p class="auction-history-note">Период «За неделю» включает последние 7 суток, «За день» — последние 24 часа, «За последний час» — последние 60 минут. Средний уровень заточки рассчитан по лотам, для которых уровень известен; объявления без значения не считаются за +0. Это история наблюдений за выставленными лотами, а не история завершённых сделок. Одинаковые состояния не дублируются.</p></div>';
   return html;
 }
 
@@ -353,7 +354,7 @@ function bindAuctionItemControls(root) {
       if (periodButton && root.contains(periodButton)) {
         const period = periodButton.dataset.auctionChartPeriod;
         const target = $("#auction-item-profile", root);
-        if (target && target.__auctionProfile && ["all", "week", "day"].includes(period)) {
+        if (target && target.__auctionProfile && ["all", "week", "day", "hour"].includes(period)) {
           target.dataset.auctionChartPeriod = period;
           target.innerHTML = renderAuctionItemProfile(target.__auctionProfile, period);
         }
