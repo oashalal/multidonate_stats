@@ -960,9 +960,26 @@ class AuctionModule(BaseModule):
                             "item_id": payload.get("i"), "quantity": payload.get("n"),
                             "price": payload.get("p"), "enhancement": payload.get("en")})
         active_count = sum(1 for lot in lots if lot.get("active"))
+        disappeared = self.db.db.execute(
+            """SELECT COUNT(*) AS disappeared_lots,
+                      SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0 THEN 1 ELSE 0 END)
+                        AS priced_disappeared_lots,
+                      SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0 THEN price ELSE 0 END)
+                        AS estimated_gross_revenue
+               FROM auction_lots_current
+               WHERE seller_login=? AND active=0""",
+            (normalized,),
+        ).fetchone()
         return {
             "available": bool(lots or history),
-            "stats": {"active_lots": active_count, "known_lots": len(lots), "lot_observations": len(history)},
+            "stats": {
+                "active_lots": active_count,
+                "known_lots": len(lots),
+                "lot_observations": len(history),
+                "disappeared_lots": int(disappeared["disappeared_lots"] or 0),
+                "priced_disappeared_lots": int(disappeared["priced_disappeared_lots"] or 0),
+                "estimated_gross_revenue": disappeared["estimated_gross_revenue"] or 0,
+            },
             "lots": lots,
             "history": history,
         }
