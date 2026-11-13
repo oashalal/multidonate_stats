@@ -12,7 +12,7 @@ function loadAuctionRenderer() {
     "utf8",
   );
   const sandbox = {
-    window: {},
+    window: { activityChartUtils: require("../../app/web/static/activity-chart-utils.js") },
     numberText: value => String(value ?? 0),
     metric: (label, value) => `<div>${label}: ${value}</div>`,
     empty: title => `<div>${title}</div>`,
@@ -22,8 +22,8 @@ function loadAuctionRenderer() {
     shortDate: value => String(value ?? ""),
   };
   vm.createContext(sandbox);
-  vm.runInContext(source, sandbox, { filename: "auction-items.js" });
-  return sandbox.window.auctionItemStats;
+  vm.runInContext(source + "\nwindow.__testRenderAuctionItemProfile = renderAuctionItemProfile;", sandbox, { filename: "auction-items.js" });
+  return { ...sandbox.window.auctionItemStats, renderProfile: sandbox.window.__testRenderAuctionItemProfile };
 }
 
 test("seller revenue ranking stays hidden while auction market sections render", () => {
@@ -51,4 +51,16 @@ test("seller revenue ranking stays hidden while auction market sections render",
   assert.ok(!html.includes("Теоретическая выручка игроков"), html);
   assert.ok(!html.includes("seller_should_stay_hidden"), html);
   assert.ok(!html.includes("Hidden Seller"), html);
+});
+
+test("auction item charts offer a last-hour period", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.renderProfile({
+    available: true,
+    item: { item_id: "test_item", name: "Тестовый предмет" },
+    current: {},
+    history: [],
+  });
+  assert.ok(html.includes('data-auction-chart-period="hour"'), html);
+  assert.ok(html.includes("За последний час"), html);
 });
