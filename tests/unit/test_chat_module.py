@@ -104,6 +104,29 @@ class ChatModuleTests(unittest.TestCase):
         table_names = {r["name"] for r in db.execute("SELECT name FROM sqlite_master")}
         self.assertNotIn("unexpected_private", table_names)
 
+    def test_initialization_reconciles_legacy_duplicate_chat_activity(self):
+        db = self.module.db.db
+        db.execute(
+            """
+            INSERT INTO chat_messages(
+                room, message_id, sender_login, display_name, message_text,
+                message_kind, sent_at, received_at
+            ) VALUES('city', 'legacy-1', 'alpha', 'Alpha', 'hello', 'general',
+                     '2026-11-10T10:00:00.000+00:00', '2026-11-10T10:00:01.000+00:00')
+            """
+        )
+        db.execute("DELETE FROM chat_meta WHERE key='activity_dedup_v1'")
+        db.commit()
+        asyncio.run(self.core.record_player_activity([
+            ("alpha", "2026-11-10T10:00:00+00:00")
+            for _ in range(25)
+        ], "chat"))
+
+        asyncio.run(self.module.on_initialize())
+
+        activity = asyncio.run(self.core.get_player_activity("alpha"))
+        self.assertEqual(activity["public_message_count"], 1)
+
     def test_repeated_feed_delivery_does_not_inflate_public_message_activity(self):
         message = {
             "id": "stable-message",
