@@ -691,13 +691,58 @@ class AuctionModule(BaseModule):
             found.append(item)
 
         safe_limit = max(1, min(int(limit), 100))
+        selected_items = found[:safe_limit]
+
+        # Add current per-enhancement unit prices to each search result. This is
+        # derived from active lots only and uses the same quantity-weighted formula
+        # as the item profile; historical samples and aggregate item stats stay intact.
+        if selected_items:
+            item_ids = [str(item["item_id"]) for item in selected_items]
+            placeholders = ",".join("?" for _ in item_ids)
+            enhancement_rows = db.execute(
+                f"""SELECT item_id,enhancement,COUNT(*) AS active_lots,
+                           COALESCE(SUM(COALESCE(quantity,1)),0) AS total_quantity,
+                           SUM(CASE WHEN price IS NOT NULL THEN CAST(price AS REAL) ELSE 0 END)
+                             / NULLIF(SUM(CASE WHEN price IS NOT NULL
+                                               THEN COALESCE(NULLIF(quantity,0),1) ELSE 0 END),0)
+                             AS average_price,
+                           MIN(CASE WHEN price IS NOT NULL
+                                    THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS min_price,
+                           MAX(CASE WHEN price IS NOT NULL
+                                    THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS max_price
+                    FROM auction_lots_current
+                    WHERE active=1 AND item_id IN ({placeholders})
+                    GROUP BY item_id,enhancement
+                    ORDER BY item_id,enhancement IS NULL,enhancement""",
+                item_ids,
+            ).fetchall()
+            prices_by_item: dict[str, list[dict[str, Any]]] = {}
+            for price_row in enhancement_rows:
+                average_price = price_row["average_price"]
+                prices_by_item.setdefault(str(price_row["item_id"]), []).append({
+                    "enhancement": (
+                        int(price_row["enhancement"])
+                        if price_row["enhancement"] is not None else None
+                    ),
+                    "active_lots": int(price_row["active_lots"]),
+                    "total_quantity": int(price_row["total_quantity"] or 0),
+                    "average_price": (
+                        round(float(average_price), 2)
+                        if average_price is not None else None
+                    ),
+                    "min_price": price_row["min_price"],
+                    "max_price": price_row["max_price"],
+                })
+            for item in selected_items:
+                item["enhancement_prices"] = prices_by_item.get(str(item["item_id"]), [])
+
         return {
             "query": str(query or ""),
             "rarity": str(rarity or ""),
             "slot": str(slot or ""),
             "total": len(found),
             "filters": facets,
-            "items": found[:safe_limit],
+            "items": selected_items,
         }
 
     @staticmethod

@@ -214,14 +214,19 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .auction-item-filters select { width: 100%; min-height: 34px; padding: 0 9px; border: 1px solid var(--border); border-radius: 8px; background: #0f1620; color: var(--text); font: inherit; font-size: 11px; }
 .auction-item-results { display: grid; grid-template-columns: repeat(auto-fill,minmax(230px,1fr)); gap: 8px; }
 .auction-item-result {
-  min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
   padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px;
   background: rgba(12,19,28,.48); text-align: left; cursor: pointer;
 }
 .auction-item-result:hover, .auction-item-card:hover { border-color: var(--border-strong); background: rgba(95,139,194,.11); }
-.auction-item-result > span:first-child { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.auction-item-result-main { min-width: 0; display: flex; flex: 1 1 auto; flex-direction: column; gap: 4px; }
 .auction-item-result strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .auction-item-result small { color: var(--muted); font-size: 9px; }
+.auction-item-result-price-list { display: flex; flex-direction: column; gap: 4px; margin-top: 3px; }
+.auction-item-result-price-list > small { color: var(--muted); font-size: 9px; }
+.auction-item-result-price-values { display: flex; flex-wrap: wrap; gap: 4px 9px; }
+.auction-item-result-price-values > span { color: var(--muted); font-size: 9px; white-space: nowrap; }
+.auction-item-result-price-values b { color: #c8dcf7; font-size: 10px; font-weight: 600; }
 .auction-item-result-meta { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
 .auction-item-result-meta b { color: #c8dcf7; font-size: 12px; }
 .auction-item-profile { margin-top: 16px; }
