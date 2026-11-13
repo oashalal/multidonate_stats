@@ -340,3 +340,17 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 @media (max-width: 720px) {
   .mine-table-grid { grid-template-columns: 1fr; }
 }
+
+
+.chat-word-panel { min-width: 0; }
+.chat-word-search { display: grid; gap: 8px; margin: 2px 0 12px; }
+.chat-word-search-input {
+  width: 100%; min-width: 0; padding: 11px 13px;
+  color: var(--text); background: rgba(10,16,24,.55);
+  border: 1px solid var(--border-strong); border-radius: 9px;
+  outline: none; font-size: 13px;
+}
+.chat-word-search-input:focus { border-color: var(--accent-strong); box-shadow: 0 0 0 3px rgba(109,164,245,.12); }
+.chat-word-search-input::placeholder { color: var(--muted); }
+.chat-word-search-result { min-height: 18px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.chat-word-index-note { margin: 10px 0 0; color: var(--muted); font-size: 10px; line-height: 1.45; }

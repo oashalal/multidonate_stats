@@ -68,6 +68,18 @@ async def module_normalized(
     return await module.normalized_view(limit)
 
 
+@router.get("/modules/chat/words")
+async def chat_word_search(
+    request: Request,
+    word: str = Query(..., min_length=1, max_length=128),
+):
+    module = _module_or_404(request, "chat")
+    try:
+        return module.search_word(word)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @router.get("/modules/auction/items")
 async def auction_items(
     request: Request,

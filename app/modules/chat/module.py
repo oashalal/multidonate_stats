@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import re
 import sqlite3
+import unicodedata
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -20,18 +22,21 @@ MENTION_RE = re.compile(
     r"(?<!\S)@([a-z0-9_.-]{1,64})(?![a-z0-9_.-])",
     re.IGNORECASE,
 )
+WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+MAX_WORD_LENGTH = 64
 
 
 class ChatModule(BaseModule):
     module_id = "chat"
     display_name = "Чаты"
-    description = "Публичные сообщения городского чата и чата шахты, статистика упоминаний."
+    description = "Публичные сообщения городского чата и чата шахты, частотность слов и статистика упоминаний."
     interval_seconds = 30
 
     def __init__(self, ctx: ModuleContext, max_db_bytes: int | None = None):
         super().__init__(ctx)
         self.interval_seconds = settings.chat_interval_seconds
         self.max_db_bytes = int(max_db_bytes if max_db_bytes is not None else settings.chat_db_max_bytes)
+        self.word_index_interval_seconds = settings.chat_word_index_interval_seconds
         if self.max_db_bytes < 64 * 1024:
             raise ValueError("Лимит базы чата должен быть не меньше 64 KiB")
 
@@ -83,6 +88,15 @@ class ChatModule(BaseModule):
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS chat_word_counts (
+                word TEXT PRIMARY KEY COLLATE NOCASE,
+                total_count INTEGER NOT NULL,
+                city_count INTEGER NOT NULL,
+                mine_count INTEGER NOT NULL,
+                message_count INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_chat_word_counts_frequency
+                ON chat_word_counts(total_count DESC, word COLLATE NOCASE);
             """
         )
         db.commit()
@@ -204,6 +218,117 @@ class ChatModule(BaseModule):
             if target and target.casefold() != sender_login.casefold():
                 found.add(target)
         return sorted(found)
+
+    @staticmethod
+    def _tokenize_words(text: str) -> list[str]:
+        """Return normalized Unicode alphabetic tokens from a public message."""
+        normalized = unicodedata.normalize("NFKC", text).casefold()
+        return [
+            token for token in WORD_RE.findall(normalized)
+            if 0 < len(token) <= MAX_WORD_LENGTH
+        ]
+
+    @classmethod
+    def _normalize_word_query(cls, value: str) -> str:
+        """Accept a single word (surrounding punctuation is ignored)."""
+        if not isinstance(value, str):
+            raise ValueError("Нужно указать одно слово")
+        tokens = cls._tokenize_words(value)
+        if len(tokens) != 1:
+            raise ValueError("Поиск поддерживает одно слово без пробелов")
+        return tokens[0]
+
+    def _rebuild_word_index(self, indexed_at: datetime | None = None) -> int:
+        """Rebuild the compact word aggregate table from stored public messages."""
+        db = self.db.db
+        now = indexed_at or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=timezone.utc)
+        indexed_at_text = now.astimezone(timezone.utc).isoformat(timespec="milliseconds")
+        aggregates: dict[str, list[int]] = {}
+        for row in db.execute("SELECT room,message_text FROM chat_messages"):
+            room_index = 1 if row["room"] == "city" else 2
+            for word, occurrences in Counter(self._tokenize_words(row["message_text"])).items():
+                values = aggregates.setdefault(word, [0, 0, 0, 0])
+                values[0] += occurrences
+                values[room_index] += occurrences
+                values[3] += 1
+        db.commit()
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute("DELETE FROM chat_word_counts")
+            db.executemany(
+                """INSERT INTO chat_word_counts(
+                       word,total_count,city_count,mine_count,message_count
+                   ) VALUES(?,?,?,?,?)""",
+                [(word, counts[0], counts[1], counts[2], counts[3]) for word, counts in aggregates.items()],
+            )
+            db.execute(
+                """INSERT INTO chat_meta(key,value) VALUES('word_indexed_at',?)
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+                (indexed_at_text,),
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        return len(aggregates)
+
+    def _maybe_rebuild_word_index(self, now: datetime | None = None) -> bool:
+        """Reindex only on the configured cadence; never from a web request."""
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        current = current.astimezone(timezone.utc)
+        row = self.db.db.execute(
+            "SELECT value FROM chat_meta WHERE key='word_indexed_at'"
+        ).fetchone()
+        if row:
+            try:
+                last_indexed = datetime.fromisoformat(str(row["value"]))
+                if last_indexed.tzinfo is None:
+                    last_indexed = last_indexed.replace(tzinfo=timezone.utc)
+                age = (current - last_indexed.astimezone(timezone.utc)).total_seconds()
+                if age < self.word_index_interval_seconds:
+                    return False
+            except (TypeError, ValueError, OverflowError):
+                pass
+        self._rebuild_word_index(current)
+        return True
+
+    def word_index_summary(self, limit: int = 30) -> dict[str, Any]:
+        """Read the already-built index; this method never tokenizes messages."""
+        db = self.db.db
+        safe_limit = max(1, min(int(limit), 100))
+        indexed = db.execute("SELECT value FROM chat_meta WHERE key='word_indexed_at'").fetchone()
+        rows = db.execute(
+            """SELECT word,total_count,city_count,mine_count,message_count
+               FROM chat_word_counts
+               ORDER BY total_count DESC,word COLLATE NOCASE
+               LIMIT ?""",
+            (safe_limit,),
+        ).fetchall()
+        unique_words = int(db.execute("SELECT COUNT(*) FROM chat_word_counts").fetchone()[0])
+        return {
+            "indexed_at": indexed["value"] if indexed else None,
+            "interval_seconds": self.word_index_interval_seconds,
+            "unique_words": unique_words,
+            "top_words": [dict(row) for row in rows],
+        }
+
+    def search_word(self, value: str) -> dict[str, Any]:
+        """Return exact frequency from the precomputed index, without scanning messages."""
+        word = self._normalize_word_query(value)
+        row = self.db.db.execute(
+            """SELECT word,total_count,city_count,mine_count,message_count
+               FROM chat_word_counts WHERE word=? COLLATE NOCASE""",
+            (word,),
+        ).fetchone()
+        indexed = self.db.db.execute("SELECT value FROM chat_meta WHERE key='word_indexed_at'").fetchone()
+        values = dict(row) if row else {
+            "word": word, "total_count": 0, "city_count": 0, "mine_count": 0, "message_count": 0,
+        }
+        return {**values, "found": bool(values["total_count"]), "indexed_at": indexed["value"] if indexed else None}
 
     @staticmethod
     def _cursor(value: Any) -> int | None:
@@ -359,6 +484,10 @@ class ChatModule(BaseModule):
                     activity_observations, self.module_id, kind="interaction"
                 )
             await self._enforce_db_limit()
+
+        # Word counts are refreshed on a fixed collector cadence, never by API reads.
+        if completed_rooms > 0:
+            self._maybe_rebuild_word_index()
 
         # Частичный сбой одной комнаты не должен блокировать сбор второй.
         # Модуль помечается ошибочным только если обе ленты не удалось прочитать.
@@ -542,6 +671,7 @@ class ChatModule(BaseModule):
             LIMIT 10
             """
         ).fetchall()
+        word_index = self.word_index_summary(30)
         return {
             "kind": "chat",
             "counts": {
@@ -557,6 +687,8 @@ class ChatModule(BaseModule):
             "hourly_timeline": hourly_timeline,
             "top_senders": top_senders,
             "top_pinged": top_pinged,
+            "word_index": {key: value for key, value in word_index.items() if key != "top_words"},
+            "top_words": word_index["top_words"],
             "recent_messages": [dict(row) for row in recent],
         }
 

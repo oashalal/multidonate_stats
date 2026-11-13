@@ -27,9 +27,14 @@ class DebugSettingsTests(unittest.TestCase):
             Settings(game_lsid="x", game_channel="c", chat_interval_seconds=4)
         with self.assertRaises(ValueError):
             Settings(game_lsid="x", game_channel="c", chat_db_max_bytes=1024)
-        config = Settings(game_lsid="x", game_channel="c", chat_interval_seconds=15, chat_db_max_bytes=2 * 1024 * 1024)
+        with self.assertRaises(ValueError):
+            Settings(game_lsid="x", game_channel="c", chat_word_index_interval_seconds=59)
+        with self.assertRaises(ValueError):
+            Settings(game_lsid="x", game_channel="c", chat_word_index_interval_seconds=604801)
+        config = Settings(game_lsid="x", game_channel="c", chat_interval_seconds=15, chat_db_max_bytes=2 * 1024 * 1024, chat_word_index_interval_seconds=600)
         self.assertEqual(config.chat_interval_seconds, 15)
         self.assertEqual(config.chat_db_max_bytes, 2 * 1024 * 1024)
+        self.assertEqual(config.chat_word_index_interval_seconds, 600)
 
     def test_boolean_environment_parser_accepts_explicit_values(self):
         self.assertTrue(_env_bool_from_value("yes"))
