@@ -936,7 +936,7 @@ class AuctionModule(BaseModule):
             """SELECT l.lot_id,l.item_id,COALESCE(c.name,l.item_id) AS item_name,
                       l.quantity,l.price,l.enhancement,l.stats_json,l.active,l.first_seen_at,l.last_seen_at
                FROM auction_lots_current l LEFT JOIN auction_catalog_items c ON c.item_id=l.item_id
-               WHERE l.seller_login=? ORDER BY l.active DESC,l.last_seen_at DESC LIMIT 100""",
+               WHERE l.seller_login=? ORDER BY l.active DESC,l.last_seen_at DESC""",
             (normalized,),
         ).fetchall()
         lots = []

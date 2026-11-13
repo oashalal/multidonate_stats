@@ -161,6 +161,42 @@ class NormalizedModuleTests(unittest.TestCase):
             await auction.close()
         asyncio.run(run())
 
+    def test_auction_player_profile_returns_all_current_lots_over_100(self):
+        async def run():
+            ctx, _ = self.context({})
+            auction = AuctionModule(ctx)
+            await auction.initialize()
+            try:
+                lots = [
+                    {
+                        "id": f"bulk-lot-{index}",
+                        "s": "bulk_seller",
+                        "sn": "Bulk Seller",
+                        "i": "bulk_sword",
+                        "n": 1,
+                        "p": 100 + index,
+                        "en": 0,
+                    }
+                    for index in range(150)
+                ]
+                await auction._ingest_auction({"lots": lots})
+
+                profile = await auction.player_profile("bulk_seller")
+                self.assertTrue(profile["available"])
+                self.assertEqual(len(profile["lots"]), 150)
+                self.assertEqual(profile["stats"]["known_lots"], 150)
+                self.assertEqual(profile["stats"]["active_lots"], 150)
+                self.assertEqual(len({lot["lot_id"] for lot in profile["lots"]}), 150)
+
+                # This is a separate, intentionally bounded stream of lot revisions,
+                # not a cap on the seller's current listings.
+                self.assertEqual(len(profile["history"]), 100)
+                self.assertEqual(profile["stats"]["lot_observations"], 100)
+            finally:
+                await auction.close()
+
+        asyncio.run(run())
+
     def test_city_flattens_store_items_and_location_snapshots(self):
         async def run():
             await self.core.upsert_player("visitor_only", "city")
