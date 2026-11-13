@@ -329,7 +329,7 @@ class ChatModuleTests(unittest.TestCase):
             """INSERT INTO chat_messages(
                    room,message_id,sender_login,display_name,message_text,
                    message_kind,sent_at,received_at
-               ) VALUES('city','suggest-1','alpha','Alpha','приключение привет','general',NULL,
+               ) VALUES('city','suggest-1','alpha','Alpha','приключение приключение привет','general',NULL,
                         '2026-11-13T10:00:00+00:00')"""
         )
         self.module.db.db.commit()
