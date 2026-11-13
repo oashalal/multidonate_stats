@@ -171,7 +171,147 @@ async function loadPlayers(reset = true) {
   }
 }
 
-function renderAuctionProfile(section) {
+const AUCTION_TRADE_SETTINGS_PREFIX = "multidonate:auction-trade:v1:";
+
+function readAuctionTradeSettings(login) {
+  try {
+    const raw = window.localStorage.getItem(AUCTION_TRADE_SETTINGS_PREFIX + login);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeAuctionTradeSettings(login, settings) {
+  try {
+    window.localStorage.setItem(
+      AUCTION_TRADE_SETTINGS_PREFIX + login,
+      JSON.stringify(settings),
+    );
+  } catch {
+    // The estimate still works for the current render when browser storage is unavailable.
+  }
+}
+
+function auctionTradeCashLabel(result) {
+  if (result.cashResult !== null) return numberText(result.cashResult);
+  if (!result.pricingComplete) return "Не все цены известны";
+  if (result.purchaseQuantity > 0 && result.unitPurchasePrice === null) return "Укажите закупку";
+  return "—";
+}
+
+function renderAuctionTradeCalculator(section, login) {
+  const items = Array.isArray(section.trade_items) ? section.trade_items : [];
+  if (!items.length) {
+    return '<section class="auction-cycle-section">' +
+      '<h4>Оценка торгового цикла</h4>' +
+      '<p class="auction-cycle-note">Пока нет сгруппированных лотов для расчёта.</p>' +
+      '</section>';
+  }
+
+  const settings = readAuctionTradeSettings(login);
+  const rows = items.map(item => {
+    const itemId = String(item.item_id || "");
+    if (!itemId) return "";
+    const saved = settings[itemId] && typeof settings[itemId] === "object"
+      ? settings[itemId]
+      : {};
+    const startingStock = saved.startingStock === undefined ? "0" : String(saved.startingStock);
+    const purchasePrice = saved.purchasePrice === undefined ? "" : String(saved.purchasePrice);
+    const disappearedQuantity = Number(item.disappeared_quantity) || 0;
+    const activeQuantity = Number(item.active_quantity) || 0;
+    const grossProceeds = Number(item.gross_proceeds) || 0;
+    const pricingComplete = item.pricing_complete !== false;
+    const estimate = window.auctionProfitUtils.calculateTradeResult({
+      disappearedQuantity,
+      activeQuantity,
+      startingStock,
+      purchasePrice,
+      grossProceeds,
+      pricingComplete,
+    });
+    const key = encodeURIComponent(itemId);
+    const revenue = pricingComplete ? numberText(grossProceeds) : "—";
+    const cash = auctionTradeCashLabel(estimate);
+    const pricingNote = pricingComplete
+      ? ""
+      : ' <small class="cell-sub">цена есть не у всех исчезнувших лотов</small>';
+
+    return '<tr data-auction-cycle-row="' + escapeHtml(key) + '"' +
+      ' data-disappeared-quantity="' + disappearedQuantity + '"' +
+      ' data-active-quantity="' + activeQuantity + '"' +
+      ' data-gross-proceeds="' + grossProceeds + '"' +
+      ' data-pricing-complete="' + (pricingComplete ? "1" : "0") + '">' +
+      '<td><strong>' + escapeHtml(item.item_name || itemId) + '</strong>' +
+        '<small class="cell-sub">' + escapeHtml(itemId) + '</small></td>' +
+      '<td>' + numberText(disappearedQuantity) + '</td>' +
+      '<td>' + numberText(activeQuantity) + '</td>' +
+      '<td><input class="auction-cycle-input" type="number" min="0" step="1"' +
+        ' value="' + escapeHtml(startingStock) + '"' +
+        ' data-auction-cycle-field="starting-stock"' +
+        ' aria-label="Начальный запас: ' + escapeHtml(item.item_name || itemId) + '"></td>' +
+      '<td><input class="auction-cycle-input" type="number" min="0" step="1"' +
+        ' value="' + escapeHtml(purchasePrice) + '" placeholder="—"' +
+        ' data-auction-cycle-field="purchase-price"' +
+        ' aria-label="Закупочная цена за штуку: ' + escapeHtml(item.item_name || itemId) + '"></td>' +
+      '<td><span data-auction-cycle-output="purchase-quantity">' +
+        numberText(estimate.purchaseQuantity) + '</span></td>' +
+      '<td><span>' + revenue + '</span>' + pricingNote + '</td>' +
+      '<td><strong data-auction-cycle-output="cash-result">' + cash + '</strong></td>' +
+      '</tr>';
+  }).join("");
+
+  return '<section class="auction-cycle-section">' +
+    '<div class="auction-cycle-head"><div><h4>Оценка торгового цикла</h4>' +
+      '<p>Отдельный приблизительный расчёт по каждому предмету</p></div></div>' +
+    '<p class="auction-cycle-note">Условно считаем исчезнувшие лоты продажами. Докупка = исчезнувшие единицы + текущий остаток − начальный запас. Укажите начальный запас и закупочную цену за штуку. Денежный результат считается до комиссии и сбора за выставление; цены вводятся в тех же единицах, что и цена лота. Настройки сохраняются только в этом браузере.</p>' +
+    '<div class="table-wrap"><table class="data-table auction-cycle-table">' +
+      '<thead><tr><th>Предмет</th><th>Ушло*</th><th>Сейчас</th><th>Начальный запас</th>' +
+        '<th>Закупка / шт.</th><th>Докупить</th><th>Поступления</th><th>Остаток по модели</th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div>' +
+    '<p class="auction-cycle-footnote">* Исчезновение объявления не подтверждает покупку: лот мог быть отменён или истечь. Поступления — сумма цены целых лотов, без умножения на количество. Не включены комиссии, сборы за размещение и другие расходы.</p>' +
+    '</section>';
+}
+
+function bindAuctionTradeCalculator(root, login) {
+  if (!root || !window.auctionProfitUtils) return;
+  root.querySelectorAll("[data-auction-cycle-field]").forEach(input => {
+    input.addEventListener("input", () => {
+      const row = input.closest("[data-auction-cycle-row]");
+      if (!row) return;
+      let itemId = "";
+      try {
+        itemId = decodeURIComponent(row.dataset.auctionCycleRow || "");
+      } catch {
+        return;
+      }
+      if (!itemId) return;
+
+      const settings = readAuctionTradeSettings(login);
+      settings[itemId] = {
+        startingStock: row.querySelector('[data-auction-cycle-field="starting-stock"]')?.value ?? "0",
+        purchasePrice: row.querySelector('[data-auction-cycle-field="purchase-price"]')?.value ?? "",
+      };
+      writeAuctionTradeSettings(login, settings);
+
+      const result = window.auctionProfitUtils.calculateTradeResult({
+        disappearedQuantity: row.dataset.disappearedQuantity,
+        activeQuantity: row.dataset.activeQuantity,
+        startingStock: settings[itemId].startingStock,
+        purchasePrice: settings[itemId].purchasePrice,
+        grossProceeds: row.dataset.grossProceeds,
+        pricingComplete: row.dataset.pricingComplete === "1",
+      });
+      const purchaseQuantity = row.querySelector('[data-auction-cycle-output="purchase-quantity"]');
+      const cashResult = row.querySelector('[data-auction-cycle-output="cash-result"]');
+      if (purchaseQuantity) purchaseQuantity.textContent = numberText(result.purchaseQuantity);
+      if (cashResult) cashResult.textContent = auctionTradeCashLabel(result);
+    });
+  });
+}
+
+function renderAuctionProfile(section, login) {
   if (!section?.available) return "";
   const lots = section.lots || [];
   const stats = section.stats || {};
@@ -188,19 +328,30 @@ function renderAuctionProfile(section) {
     ? "Ставка комиссии с продажи пока неизвестна"
     : disappearedLots === 0
       ? "Исчезнувших объявлений пока нет"
-      : `по ${numberText(pricedDisappearedLots)} из ${numberText(disappearedLots)} исчезнувших лотов · комиссия ${numberText(commissionPercent)}% по последней известной ставке (удержано ${numberText(stats.estimated_sales_commission)}) · если куплены; без сбора за выставление`;
-  return `<section class="profile-section">
-    <div class="section-heading"><span class="section-icon">⚖</span><div><h3>Аукцион</h3><p>Объявления, выставленные этим игроком</p></div></div>
-    <div class="mini-metrics">${metric("Активных лотов", numberText(stats.active_lots ?? 0))}${metric("Всего известно", numberText(stats.known_lots ?? 0))}${metric("Условная выручка после комиссии", revenueValue, revenueNote)}</div>
-    ${table([
+      : 'по ' + numberText(pricedDisappearedLots) + ' из ' + numberText(disappearedLots) +
+        ' исчезнувших лотов · комиссия ' + numberText(commissionPercent) +
+        '% по последней известной ставке (удержано ' + numberText(stats.estimated_sales_commission) +
+        ') · если куплены; без сбора за выставление';
+  return '<section class="profile-section">' +
+    '<div class="section-heading"><span class="section-icon">⚖</span><div><h3>Аукцион</h3>' +
+      '<p>Объявления, выставленные этим игроком</p></div></div>' +
+    '<div class="mini-metrics">' +
+      metric("Активных лотов", numberText(stats.active_lots ?? 0)) +
+      metric("Всего известно", numberText(stats.known_lots ?? 0)) +
+      metric("Условная выручка после комиссии", revenueValue, revenueNote) +
+    '</div>' +
+    renderAuctionTradeCalculator(section, login) +
+    table([
       { label: "Предмет", render: r => escapeHtml(r.item_name || r.item_id || "—") },
       { label: "Количество", render: r => numberText(r.quantity) },
       { label: "Цена", render: r => numberText(r.price) },
-      { label: "Улучшение", render: r => r.enhancement == null ? "—" : `+${escapeHtml(r.enhancement)}` },
-      { label: "Статус", render: r => `<span class="pill ${r.active ? "pill-good" : ""}">${r.active ? "На аукционе" : "Завершён"}</span>` },
-    ], lots)}
-  </section>`;
+      { label: "Улучшение", render: r => r.enhancement == null ? "—" : "+" + escapeHtml(r.enhancement) },
+      { label: "Статус", render: r => '<span class="pill ' + (r.active ? "pill-good" : "") + '">' +
+        (r.active ? "На аукционе" : "Завершён") + '</span>' },
+    ], lots) +
+    '</section>';
 }
+
 function renderMineProfile(section) {
   if (!section?.available) return "";
   const p = section.profile || {};
@@ -301,7 +452,7 @@ async function openPlayer(login) {
         ${activityHtml}
       </div>`;
     const tabs = [{ id: "overview", label: "Обзор", content: overview }];
-    if (moduleSections.auction?.available) tabs.push({ id: "auction", label: "Аукцион", content: renderAuctionProfile(moduleSections.auction) });
+    if (moduleSections.auction?.available) tabs.push({ id: "auction", label: "Аукцион", content: renderAuctionProfile(moduleSections.auction, login) });
     if (moduleSections.mine?.available) tabs.push({ id: "mine", label: "Шахта", content: renderMineProfile(moduleSections.mine) });
     if (moduleSections.chat?.available) tabs.push({ id: "chat", label: "Чаты", content: renderChatProfile(moduleSections.chat) });
 
@@ -330,6 +481,8 @@ async function openPlayer(login) {
         });
       });
     });
+    const auctionProfilePanel = panel.querySelector('[data-profile-panel="auction"]');
+    if (auctionProfilePanel) bindAuctionTradeCalculator(auctionProfilePanel, login);
     if (window.matchMedia("(max-width: 800px)").matches) {
       panel.scrollIntoView({ block: "start" });
     }
