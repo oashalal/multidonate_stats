@@ -339,6 +339,21 @@ class CoreDatabase:
             self._record_activity(login, source, kind, observed_at)
         self.db.commit()
 
+    async def replace_player_activity(
+        self, observations: Iterable[tuple[str, str]], source: str, kind: str = "interaction"
+    ) -> None:
+        """Replace one source/kind activity projection from its authoritative event store."""
+        self.db.execute(
+            "DELETE FROM player_activity WHERE source=? AND kind=?",
+            (source, kind),
+        )
+        for raw_login, observed_at in observations:
+            login = valid_login(raw_login)
+            if not login or not isinstance(observed_at, str):
+                continue
+            self._record_activity(login, source, kind, observed_at)
+        self.db.commit()
+
     async def get_player_activity(self, login: str, limit: int = 200) -> dict[str, Any]:
         normalized = valid_login(login)
         if not normalized:
