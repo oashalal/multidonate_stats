@@ -139,7 +139,47 @@ function auctionLineChart(points, key, title, suffix) {
     '</svg></section>';
 }
 
-function renderAuctionItemProfile(profile) {
+function renderAuctionCharts(profile, period = "all") {
+  const history = Array.isArray(profile.history) ? profile.history : [];
+  const filteredHistory = window.activityChartUtils
+    ? window.activityChartUtils.filterHistoryByPeriod(history, period)
+    : history;
+  const periods = [
+    ["all", "За всё время"],
+    ["week", "За неделю"],
+    ["day", "За день"],
+  ];
+
+  let html = '<div class="auction-charts"><div class="auction-chart-toolbar">';
+  html += '<div class="section-heading"><span class="section-icon">⌁</span><div><h3>История аукциона</h3><p>Изменение наблюдаемой средней цены и количества лотов</p></div></div>';
+  html += '<div class="auction-chart-periods" role="group" aria-label="Период графиков">';
+  html += periods.map(([key, label]) =>
+    '<button type="button" class="auction-chart-period' + (period === key ? ' is-active' : '') +
+    '" data-auction-chart-period="' + key + '" aria-pressed="' + (period === key ? 'true' : 'false') + '">' +
+    label + '</button>'
+  ).join("");
+  html += '</div></div>';
+
+  if (filteredHistory.length) {
+    const charts = [
+      auctionLineChart(filteredHistory, "average_price", "Средняя цена за штуку"),
+      auctionLineChart(filteredHistory, "active_lots", "Количество активных лотов", " лотов"),
+    ];
+    if (profile.has_enhancement && !profile.enhancement_selected) {
+      charts.push(auctionLineChart(filteredHistory, "average_enhancement", "Средний уровень заточки", " ур."));
+    }
+    html += '<div class="auction-chart-grid">' + charts.join("") + '</div>';
+  } else if (history.length) {
+    html += empty("За выбранный период нет наблюдений", "Выбери другой период, чтобы посмотреть более раннюю историю.");
+  } else {
+    html += empty("Исторические срезы пока не накоплены", "Графики начнут строиться после первого успешного сбора этой версии. Старые наблюдения не содержали временных агрегатов.");
+  }
+
+  html += '<p class="auction-history-note">Период «За неделю» включает последние 7 суток, «За день» — последние 24 часа. Средний уровень заточки рассчитан по лотам, для которых уровень известен; объявления без значения не считаются за +0. Это история наблюдений за выставленными лотами, а не история завершённых сделок. Одинаковые состояния не дублируются.</p></div>';
+  return html;
+}
+
+function renderAuctionItemProfile(profile, chartPeriod = "all") {
   if (!profile || !profile.available) return empty("Предмет не найден", "Он ещё не встречался в сохранённых наблюдениях аукциона.");
   const item = profile.item || {};
   const current = profile.current || {};
@@ -184,20 +224,8 @@ function renderAuctionItemProfile(profile) {
     html += '<div class="auction-enhancement-grid">' + enhancementHtml + '</div></div>';
   }
 
-  html += '<div class="auction-charts"><div class="section-heading"><span class="section-icon">⌁</span><div><h3>История аукциона</h3><p>Изменение наблюдаемой средней цены и количества лотов</p></div></div>';
-  if (history.length) {
-    const charts = [
-      auctionLineChart(history, "average_price", "Средняя цена за штуку"),
-      auctionLineChart(history, "active_lots", "Количество активных лотов", " лотов"),
-    ];
-    if (hasEnhancement && !profile.enhancement_selected) {
-      charts.push(auctionLineChart(history, "average_enhancement", "Средний уровень заточки", " ур."));
-    }
-    html += '<div class="auction-chart-grid">' + charts.join("") + '</div>';
-  } else {
-    html += empty("Исторические срезы пока не накоплены", "Графики начнут строиться после первого успешного сбора этой версии. Старые наблюдения не содержали временных агрегатов.");
-  }
-  html += '<p class="auction-history-note">Средний уровень заточки рассчитан по лотам, для которых уровень известен; объявления без значения не считаются за +0. Это история наблюдений за выставленными лотами, а не история завершённых сделок. Одинаковые состояния не дублируются.</p></div></div>';
+  html += renderAuctionCharts(profile, chartPeriod);
+  html += '</div>';
   return html;
 }
 
@@ -267,15 +295,20 @@ async function loadAuctionItemProfile(itemId, root, enhancementKey = null) {
   const target = $("#auction-item-profile", root);
   if (!target || !itemId) return;
   const seq = ++state.seq.auctionProfile;
+  target.__auctionProfile = null;
   target.innerHTML = '<div class="empty">Загружаем статистику предмета…</div>';
   try {
-    const params = new URLSearchParams({ history_limit: "1000" });
+    const params = new URLSearchParams({ history_limit: "2000" });
     if (enhancementKey !== null) params.set("enhancement", enhancementKey);
     const profile = await api("/api/modules/auction/items/" + encodeURIComponent(itemId) + "?" + params.toString());
     if (seq !== state.seq.auctionProfile || !root.isConnected) return;
-    target.innerHTML = renderAuctionItemProfile(profile);
+    target.__auctionProfile = profile;
+    target.innerHTML = renderAuctionItemProfile(profile, target.dataset.auctionChartPeriod || "all");
   } catch {
-    if (seq === state.seq.auctionProfile && root.isConnected) target.innerHTML = empty("Не удалось загрузить статистику предмета", "Попробуй выбрать его ещё раз.");
+    if (seq === state.seq.auctionProfile && root.isConnected) {
+      target.__auctionProfile = null;
+      target.innerHTML = empty("Не удалось загрузить статистику предмета", "Попробуй выбрать его ещё раз.");
+    }
   }
 }
 
@@ -293,6 +326,17 @@ function bindAuctionItemControls(root) {
   });
   if (!root.__auctionItemClickBound) {
     root.addEventListener("click", event => {
+      const periodButton = event.target.closest("[data-auction-chart-period]");
+      if (periodButton && root.contains(periodButton)) {
+        const period = periodButton.dataset.auctionChartPeriod;
+        const target = $("#auction-item-profile", root);
+        if (target && target.__auctionProfile && ["all", "week", "day"].includes(period)) {
+          target.dataset.auctionChartPeriod = period;
+          target.innerHTML = renderAuctionItemProfile(target.__auctionProfile, period);
+        }
+        return;
+      }
+
       const button = event.target.closest("[data-auction-item]");
       if (button && root.contains(button)) {
         loadAuctionItemProfile(
