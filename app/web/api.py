@@ -80,6 +80,19 @@ async def chat_word_search(
         raise HTTPException(400, str(exc)) from None
 
 
+@router.get("/modules/chat/words/suggest")
+async def chat_word_suggestions(
+    request: Request,
+    q: str = Query(..., min_length=1, max_length=128),
+    limit: int = Query(10, ge=1, le=20),
+):
+    module = _module_or_404(request, "chat")
+    try:
+        return module.suggest_words(q, limit)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @router.get("/modules/auction/items")
 async def auction_items(
     request: Request,

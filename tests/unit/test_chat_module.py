@@ -226,8 +226,32 @@ class ChatModuleTests(unittest.TestCase):
 
         dashboard = asyncio.run(self.module.normalized_view(20))
         self.assertEqual(dashboard["word_index"]["indexed_at"], indexed_at.isoformat(timespec="milliseconds"))
-        self.assertEqual(dashboard["word_index"]["unique_words"], 3)
+        self.assertEqual(dashboard["word_index"]["unique_words"], 2)
         self.assertEqual(dashboard["top_words"][0]["word"], "привет")
+
+    def test_tokenizer_excludes_prepositions_pronouns_particles_and_common_adverbs(self):
+        text = "не в я на к у и он она мне это там тут уже очень просто игрок игроки"
+        self.assertEqual(
+            ChatModule._tokenize_words(text),
+            ["игрок", "игроки"],
+        )
+
+    def test_stopword_search_is_reported_as_excluded_and_index_version_forces_rebuild(self):
+        self.module.word_index_interval_seconds = 900
+        start = datetime(2026, 11, 13, 12, 0, tzinfo=timezone.utc)
+        self.module._rebuild_word_index(start)
+        self.assertFalse(self.module._maybe_rebuild_word_index(start + timedelta(seconds=10)))
+
+        self.module.db.db.execute(
+            "UPDATE chat_meta SET value='1' WHERE key='word_index_version'"
+        )
+        self.module.db.db.commit()
+        self.assertTrue(self.module._maybe_rebuild_word_index(start + timedelta(seconds=11)))
+
+        result = self.module.search_word("НЕ!")
+        self.assertTrue(result["excluded"])
+        self.assertFalse(result["found"])
+        self.assertEqual(result["total_count"], 0)
 
     def test_word_index_rebuild_obeys_configured_interval(self):
         self.module.word_index_interval_seconds = 900
@@ -258,6 +282,78 @@ class ChatModuleTests(unittest.TestCase):
             client.close()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["total_count"], 0)
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_word_index_suggests_prefix_and_returns_latest_15_exact_word_messages(self):
+        base = datetime(2026, 11, 13, 10, 0, tzinfo=timezone.utc)
+        rows = [
+            (
+                "city", f"word-{index:02d}", f"player{index:02d}", f"Player {index:02d}",
+                f"слово слово в сообщении {index}", "general",
+                (base + timedelta(minutes=index)).isoformat(timespec="milliseconds"),
+                (base + timedelta(minutes=index, seconds=1)).isoformat(timespec="milliseconds"),
+            )
+            for index in range(18)
+        ]
+        rows.append((
+            "mine", "related-word", "other", "Other", "словесный пример", "general",
+            (base + timedelta(minutes=30)).isoformat(timespec="milliseconds"),
+            (base + timedelta(minutes=30, seconds=1)).isoformat(timespec="milliseconds"),
+        ))
+        self.module.db.db.executemany(
+            """INSERT INTO chat_messages(
+                   room,message_id,sender_login,display_name,message_text,
+                   message_kind,sent_at,received_at
+               ) VALUES(?,?,?,?,?,?,?,?)""",
+            rows,
+        )
+        self.module.db.db.commit()
+        self.module._rebuild_word_index(base + timedelta(hours=1))
+
+        suggestions = self.module.suggest_words("СЛО")
+        self.assertEqual(
+            [item["word"] for item in suggestions["suggestions"]],
+            ["слово", "словесный"],
+        )
+        result = self.module.search_word("СЛОВО!")
+        self.assertEqual(result["total_count"], 36)
+        self.assertEqual(result["message_count"], 18)
+        self.assertEqual(len(result["messages"]), 15)
+        self.assertEqual(result["messages"][0]["message_id"], "word-17")
+        self.assertEqual(result["messages"][-1]["message_id"], "word-03")
+        self.assertTrue(all("слово" in ChatModule._tokenize_words(row["message_text"]) for row in result["messages"]))
+        self.assertNotIn("related-word", [row["message_id"] for row in result["messages"]])
+
+    def test_word_suggestion_api_uses_the_existing_index(self):
+        self.module.db.db.execute(
+            """INSERT INTO chat_messages(
+                   room,message_id,sender_login,display_name,message_text,
+                   message_kind,sent_at,received_at
+               ) VALUES('city','suggest-1','alpha','Alpha','приключение приключение привет','general',NULL,
+                        '2026-11-13T10:00:00+00:00')"""
+        )
+        self.module.db.db.commit()
+        self.module._rebuild_word_index()
+
+        class Registry:
+            def all(inner_self):
+                return [self.module]
+
+            def get(inner_self, module_id):
+                return self.module if module_id == "chat" else None
+
+        app = FastAPI()
+        app.include_router(public_router)
+        app.state.module_registry = Registry()
+        client = TestClient(app)
+        try:
+            with patch.object(self.module, "_rebuild_word_index", side_effect=AssertionError("request must not reindex")):
+                response = client.get("/api/modules/chat/words/suggest?q=при")
+                invalid = client.get("/api/modules/chat/words/suggest?q=при%20вет")
+        finally:
+            client.close()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["suggestions"][0]["word"], "приключение")
         self.assertEqual(invalid.status_code, 400)
 
     def test_hourly_timeline_contains_24_utc_buckets(self):
