@@ -284,6 +284,78 @@ class ChatModuleTests(unittest.TestCase):
         self.assertEqual(response.json()["total_count"], 0)
         self.assertEqual(invalid.status_code, 400)
 
+    def test_word_index_suggests_prefix_and_returns_latest_15_exact_word_messages(self):
+        base = datetime(2026, 11, 13, 10, 0, tzinfo=timezone.utc)
+        rows = [
+            (
+                "city", f"word-{index:02d}", f"player{index:02d}", f"Player {index:02d}",
+                f"слово слово в сообщении {index}", "general",
+                (base + timedelta(minutes=index)).isoformat(timespec="milliseconds"),
+                (base + timedelta(minutes=index, seconds=1)).isoformat(timespec="milliseconds"),
+            )
+            for index in range(18)
+        ]
+        rows.append((
+            "mine", "related-word", "other", "Other", "словесный пример", "general",
+            (base + timedelta(minutes=30)).isoformat(timespec="milliseconds"),
+            (base + timedelta(minutes=30, seconds=1)).isoformat(timespec="milliseconds"),
+        ))
+        self.module.db.db.executemany(
+            """INSERT INTO chat_messages(
+                   room,message_id,sender_login,display_name,message_text,
+                   message_kind,sent_at,received_at
+               ) VALUES(?,?,?,?,?,?,?,?)""",
+            rows,
+        )
+        self.module.db.db.commit()
+        self.module._rebuild_word_index(base + timedelta(hours=1))
+
+        suggestions = self.module.suggest_words("СЛО")
+        self.assertEqual(
+            [item["word"] for item in suggestions["suggestions"]],
+            ["слово", "словесный"],
+        )
+        result = self.module.search_word("СЛОВО!")
+        self.assertEqual(result["total_count"], 36)
+        self.assertEqual(result["message_count"], 18)
+        self.assertEqual(len(result["messages"]), 15)
+        self.assertEqual(result["messages"][0]["message_id"], "word-17")
+        self.assertEqual(result["messages"][-1]["message_id"], "word-03")
+        self.assertTrue(all("слово" in ChatModule._tokenize_words(row["message_text"]) for row in result["messages"]))
+        self.assertNotIn("related-word", [row["message_id"] for row in result["messages"]])
+
+    def test_word_suggestion_api_uses_the_existing_index(self):
+        self.module.db.db.execute(
+            """INSERT INTO chat_messages(
+                   room,message_id,sender_login,display_name,message_text,
+                   message_kind,sent_at,received_at
+               ) VALUES('city','suggest-1','alpha','Alpha','приключение привет','general',NULL,
+                        '2026-11-13T10:00:00+00:00')"""
+        )
+        self.module.db.db.commit()
+        self.module._rebuild_word_index()
+
+        class Registry:
+            def all(inner_self):
+                return [self.module]
+
+            def get(inner_self, module_id):
+                return self.module if module_id == "chat" else None
+
+        app = FastAPI()
+        app.include_router(public_router)
+        app.state.module_registry = Registry()
+        client = TestClient(app)
+        try:
+            with patch.object(self.module, "_rebuild_word_index", side_effect=AssertionError("request must not reindex")):
+                response = client.get("/api/modules/chat/words/suggest?q=при")
+                invalid = client.get("/api/modules/chat/words/suggest?q=при%20вет")
+        finally:
+            client.close()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["suggestions"][0]["word"], "приключение")
+        self.assertEqual(invalid.status_code, 400)
+
     def test_hourly_timeline_contains_24_utc_buckets(self):
         now = datetime.now(timezone.utc)
         current_hour = now.replace(minute=0, second=0, microsecond=0)

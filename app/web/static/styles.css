@@ -352,5 +352,21 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 }
 .chat-word-search-input:focus { border-color: var(--accent-strong); box-shadow: 0 0 0 3px rgba(109,164,245,.12); }
 .chat-word-search-input::placeholder { color: var(--muted); }
+.chat-word-suggestions { display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-word-suggestion {
+  display: inline-flex; align-items: center; gap: 9px; padding: 6px 9px;
+  color: var(--text); background: rgba(109,164,245,.08);
+  border: 1px solid var(--border); border-radius: 7px; cursor: pointer;
+  font: inherit; font-size: 11px;
+}
+.chat-word-suggestion:hover { border-color: var(--accent-strong); background: rgba(109,164,245,.14); }
+.chat-word-suggestion small { color: var(--muted); font-size: 10px; }
 .chat-word-search-result { min-height: 18px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.chat-word-messages { display: grid; gap: 7px; margin-top: 10px; }
+.chat-word-messages-head { color: var(--muted); font-size: 10px; }
+.chat-word-message-list { display: grid; gap: 7px; }
+.chat-word-message { min-width: 0; padding: 9px 10px; background: rgba(10,16,24,.32); border: 1px solid var(--border); border-radius: 8px; }
+.chat-word-message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 11px; color: var(--muted); font-size: 10px; }
+.chat-word-room { padding: 2px 6px; border-radius: 5px; background: rgba(109,164,245,.1); color: var(--text-secondary); }
+.chat-word-message-text { margin: 5px 0 0; color: var(--text); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
 .chat-word-index-note { margin: 10px 0 0; color: var(--muted); font-size: 10px; line-height: 1.45; }

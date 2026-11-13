@@ -613,10 +613,12 @@ function renderChat(data) {
       </div>
       <div class="chat-word-search">
         <input id="chat-word-search-input" class="chat-word-search-input" type="search" maxlength="128"
-          placeholder="Найти слово и узнать число вхождений" autocomplete="off" spellcheck="false">
+          placeholder="Начните вводить слово для подсказок и поиска" autocomplete="off" spellcheck="false">
+        <div id="chat-word-suggestions" class="chat-word-suggestions" role="listbox" aria-label="Подходящие слова"></div>
         <div id="chat-word-search-result" class="chat-word-search-result" aria-live="polite">
-          ${wordIndex.indexed_at ? "Введите одно слово или выберите его из таблицы." : "Индекс будет создан после очередного успешного цикла сбора чата."}
+          ${wordIndex.indexed_at ? "Введите начало слова или выберите его из таблицы." : "Индекс будет создан после очередного успешного цикла сбора чата."}
         </div>
+        <div id="chat-word-messages" class="chat-word-messages" aria-live="polite"></div>
       </div>
       ${table([
         { label: "Слово", render: row => `<button type="button" class="text-link chat-word-pick" data-chat-word="${escapeHtml(row.word)}">${escapeHtml(row.word)}</button>` },
@@ -662,21 +664,80 @@ function renderChat(data) {
 function bindChatWordSearch(root) {
   const input = $("#chat-word-search-input", root);
   const result = $("#chat-word-search-result", root);
-  if (!input || !result) return;
+  const suggestions = $("#chat-word-suggestions", root);
+  const messageResults = $("#chat-word-messages", root);
+  if (!input || !result || !suggestions || !messageResults) return;
 
-  let timer = null;
-  let sequence = 0;
+  let searchTimer = null;
+  let suggestionTimer = null;
+  let searchSequence = 0;
+  let suggestionSequence = 0;
+
+  const renderSuggestions = rows => {
+    if (!rows.length) {
+      suggestions.innerHTML = "";
+      return;
+    }
+    suggestions.innerHTML = rows.map(row => `
+      <button type="button" class="chat-word-suggestion" role="option"
+        data-chat-word-suggestion="${escapeHtml(row.word)}">
+        <span>${escapeHtml(row.word)}</span>
+        <small>${numberText(row.total_count)}</small>
+      </button>
+    `).join("");
+  };
+
+  const renderMessages = (rows, total) => {
+    if (!rows.length) {
+      messageResults.innerHTML = "";
+      return;
+    }
+    messageResults.innerHTML = `
+      <div class="chat-word-messages-head">Последние ${numberText(rows.length)} из ${numberText(total)} сообщений</div>
+      <div class="chat-word-message-list">${rows.map(row => {
+        const room = row.room === "mine" ? "Шахта" : "Город";
+        const sender = row.display_name || row.sender_login;
+        return `
+          <article class="chat-word-message">
+            <div class="chat-word-message-meta">
+              <time>${escapeHtml(dateText(row.sent_at || row.received_at))}</time>
+              <span class="chat-word-room">${room}</span>
+              <button type="button" class="text-link" data-player="${escapeHtml(row.sender_login)}">${escapeHtml(sender)}</button>
+            </div>
+            <p class="chat-word-message-text">${escapeHtml(row.message_text)}</p>
+          </article>`;
+      }).join("")}</div>`;
+  };
+
+  const loadSuggestions = async () => {
+    const value = input.value.trim();
+    const requestSequence = ++suggestionSequence;
+    if (!value || /\s/.test(value)) {
+      suggestions.innerHTML = "";
+      return;
+    }
+    try {
+      const data = await api(`/api/modules/chat/words/suggest?q=${encodeURIComponent(value)}&limit=10`);
+      if (requestSequence !== suggestionSequence) return;
+      renderSuggestions(data.suggestions || []);
+    } catch {
+      if (requestSequence === suggestionSequence) suggestions.innerHTML = "";
+    }
+  };
+
   const search = async () => {
     const value = input.value.trim();
-    const requestSequence = ++sequence;
+    const requestSequence = ++searchSequence;
     if (!value) {
       result.textContent = "Введите одно слово для поиска.";
+      messageResults.innerHTML = "";
       return;
     }
     result.textContent = "Ищем в готовом индексе…";
+    messageResults.innerHTML = "";
     try {
       const found = await api(`/api/modules/chat/words?word=${encodeURIComponent(value)}`);
-      if (requestSequence !== sequence) return;
+      if (requestSequence !== searchSequence) return;
       if (!found.indexed_at) {
         result.textContent = "Индекс ещё не построен. Он появится после очередного цикла сбора.";
       } else if (found.excluded) {
@@ -685,25 +746,41 @@ function bindChatWordSearch(root) {
         result.textContent = `Слово «${found.word}» не найдено в сохранённых сообщениях (на момент индексации).`;
       } else {
         result.textContent = `«${found.word}»: ${numberText(found.total_count)} вхождений · город: ${numberText(found.city_count)} · шахта: ${numberText(found.mine_count)} · в ${numberText(found.message_count)} сообщениях.`;
+        renderMessages(found.messages || [], found.message_count);
       }
     } catch (error) {
-      if (requestSequence === sequence) result.textContent = error.message || "Не удалось выполнить поиск.";
+      if (requestSequence === searchSequence) {
+        result.textContent = error.message || "Не удалось выполнить поиск.";
+        messageResults.innerHTML = "";
+      }
     }
   };
 
   input.addEventListener("input", () => {
-    clearTimeout(timer);
-    timer = setTimeout(search, 250);
+    clearTimeout(suggestionTimer);
+    clearTimeout(searchTimer);
+    suggestionTimer = setTimeout(loadSuggestions, 180);
+    searchTimer = setTimeout(search, 300);
   });
   input.addEventListener("keydown", event => {
     if (event.key === "Enter") {
-      clearTimeout(timer);
+      clearTimeout(searchTimer);
       search();
     }
+  });
+  suggestions.addEventListener("click", event => {
+    const button = event.target.closest("[data-chat-word-suggestion]");
+    if (!button) return;
+    input.value = button.dataset.chatWordSuggestion || "";
+    suggestions.innerHTML = "";
+    clearTimeout(searchTimer);
+    search();
   });
   root.querySelectorAll("[data-chat-word]").forEach(button => {
     button.addEventListener("click", () => {
       input.value = button.dataset.chatWord || "";
+      suggestions.innerHTML = "";
+      clearTimeout(searchTimer);
       search();
     });
   });
