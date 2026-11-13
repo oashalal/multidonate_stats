@@ -39,6 +39,47 @@ function loadApp() {
   return sandbox;
 }
 
+test("clicking a dynamically rendered word-search message player link opens the profile", async () => {
+  const app = loadApp();
+  const calls = [];
+  app.showPage = page => calls.push(["showPage", page]);
+  app.loadPlayers = () => {
+    calls.push(["loadPlayers"]);
+    return Promise.resolve();
+  };
+  app.openPlayer = login => calls.push(["openPlayer", login]);
+
+  let clickHandler = null;
+  const button = { dataset: { player: "alpha" } };
+  const container = {
+    addEventListener(eventName, handler) {
+      assert.equal(eventName, "click");
+      clickHandler = handler;
+    },
+    contains(node) {
+      return node === button;
+    },
+  };
+
+  app.bindChatWordMessageLinks(container);
+  assert.equal(typeof clickHandler, "function", "parent should receive a delegated click handler");
+  clickHandler({
+    target: {
+      closest(selector) {
+        assert.equal(selector, "[data-player]");
+        return button;
+      },
+    },
+  });
+  await Promise.resolve();
+
+  assert.deepEqual(calls, [
+    ["showPage", "players"],
+    ["loadPlayers"],
+    ["openPlayer", "alpha"],
+  ]);
+});
+
 test("quest details are HTML-escaped exactly once", () => {
   const app = loadApp();
   const html = app.renderQuest({
