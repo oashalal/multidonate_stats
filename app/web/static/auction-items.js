@@ -64,23 +64,23 @@ function renderAuction(data) {
   html += '<div id="auction-item-profile" class="auction-item-profile">' + empty("Выбери предмет", "Здесь появятся текущие цены и история наблюдений; заточка отображается, когда она встречалась у предмета.") + '</div></section>';
 
   html += '<div class="chat-ranking-grid auction-price-movers">';
-  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подорожали</h2><p>Топ-5 по росту средней цены от первой до последней точки · минимум ' +
-    minimumPoints + ' точек на каждую заточку</p></div><span class="count-chip">Топ 5</span></div>';
+  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подорожали</h2><p>Рост за 7 дней: от первой точки внутри периода до последней · минимум ' +
+    minimumPoints + ' точек истории</p></div><span class="count-chip">Топ 5</span></div>';
   html += renderAuctionPriceMovementTable(
     movers.increased,
     'Пока нет активных позиций с ростом средней цены и минимум ' + minimumPoints + ' точками истории.'
   );
   html += '</section>';
 
-  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подешевели</h2><p>Топ-5 по снижению средней цены от первой до последней точки · минимум ' +
-    minimumPoints + ' точек на каждую заточку</p></div><span class="count-chip">Топ 5</span></div>';
+  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подешевели</h2><p>Снижение за 7 дней: от первой точки внутри периода до последней · минимум ' +
+    minimumPoints + ' точек истории</p></div><span class="count-chip">Топ 5</span></div>';
   html += renderAuctionPriceMovementTable(
     movers.decreased,
     'Пока нет активных позиций со снижением средней цены и минимум ' + minimumPoints + ' точками истории.'
   );
   html += '</section></div>';
 
-  html += '<p class="auction-history-note">Рейтинг, количество точек и текущие минимальная/максимальная цены рассчитаны по одной и той же истории наблюдений, что и карточка предмета с выбранной заточкой. В рейтинг попадают только позиции, которые сейчас имеют активные лоты; одинаковые состояния не создают новые точки.</p>';
+  html += '<p class="auction-history-note">Для изменения за 7 дней начальная цена берётся из самой ранней точки внутри семидневного окна, конечная — из последней. Если за это время нет ни одной точки, позиция не участвует. Счётчик точек и текущие минимальная/максимальная цены соответствуют карточке предмета с выбранной заточкой; счётчик показывает всю историю профиля. В рейтинг попадают только позиции с активными лотами; одинаковые состояния не создают новые точки.</p>';
   return html;
 }
 

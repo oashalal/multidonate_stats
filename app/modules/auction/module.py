@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.core.config import settings
@@ -16,6 +17,7 @@ class AuctionModule(BaseModule):
     interval_seconds = 120
     PRICE_MOVEMENT_MIN_POINTS = 3
     PRICE_MOVEMENT_LIMIT = 5
+    PRICE_MOVEMENT_WINDOW_DAYS = 7
 
     def __init__(self, ctx: ModuleContext):
         super().__init__(ctx)
@@ -932,27 +934,22 @@ class AuctionModule(BaseModule):
                 "SELECT COUNT(*) FROM auction_item_enhancement_samples WHERE active_lots>0 AND average_price>0"
             ).fetchone()[0]),
         }
+        window_start = (
+            datetime.fromisoformat(utc_now()) - timedelta(days=self.PRICE_MOVEMENT_WINDOW_DAYS)
+        ).isoformat(timespec="milliseconds")
         movement_rows = db.execute(
             """WITH latest_position AS (
                    SELECT item_id,enhancement_key,active_lots,
                           ROW_NUMBER() OVER (
-                              PARTITION BY item_id,enhancement_key ORDER BY id DESC
+                              PARTITION BY item_id,enhancement_key
+                              ORDER BY observed_at DESC,id DESC
                           ) AS latest_rank
                    FROM auction_item_enhancement_samples
                ),
-               ranked AS (
+               valid_samples AS (
                    SELECT s.id,s.item_id,s.enhancement_key,s.enhancement,s.average_price,
                           s.min_price,s.max_price,s.active_lots,s.observed_at,
-                          COALESCE(NULLIF(c.name,''),s.item_id) AS item_name,c.slot,c.rarity,
-                          COUNT(*) OVER (
-                              PARTITION BY s.item_id,s.enhancement_key
-                          ) AS point_count,
-                          ROW_NUMBER() OVER (
-                              PARTITION BY s.item_id,s.enhancement_key ORDER BY s.id ASC
-                          ) AS first_rank,
-                          ROW_NUMBER() OVER (
-                              PARTITION BY s.item_id,s.enhancement_key ORDER BY s.id DESC
-                          ) AS last_rank
+                          COALESCE(NULLIF(c.name,''),s.item_id) AS item_name,c.slot,c.rarity
                    FROM auction_item_enhancement_samples s
                    INNER JOIN latest_position current_position
                      ON current_position.item_id=s.item_id
@@ -961,14 +958,57 @@ class AuctionModule(BaseModule):
                     AND current_position.active_lots>0
                    LEFT JOIN auction_catalog_items c ON c.item_id=s.item_id
                    WHERE s.active_lots>0 AND s.average_price>0
+               ),
+               history_stats AS (
+                   SELECT item_id,enhancement_key,COUNT(*) AS point_count
+                   FROM valid_samples
+                   GROUP BY item_id,enhancement_key
+               ),
+               start_candidates AS (
+                   SELECT id,item_id,enhancement_key,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY item_id,enhancement_key
+                              ORDER BY julianday(observed_at) ASC,id ASC
+                          ) AS start_rank
+                   FROM valid_samples
+                   WHERE julianday(observed_at)>=julianday(?)
+               ),
+               latest_candidates AS (
+                   SELECT id,item_id,enhancement_key,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY item_id,enhancement_key
+                              ORDER BY julianday(observed_at) DESC,id DESC
+                          ) AS latest_rank
+                   FROM valid_samples
+               ),
+               selected AS (
+                   SELECT s.id,s.item_id,s.enhancement_key,s.enhancement,s.average_price,
+                          s.min_price,s.max_price,s.active_lots,s.observed_at,
+                          s.item_name,s.slot,s.rarity,h.point_count,'first' AS edge
+                   FROM start_candidates b
+                   INNER JOIN valid_samples s ON s.id=b.id
+                   INNER JOIN history_stats h
+                     ON h.item_id=s.item_id AND h.enhancement_key=s.enhancement_key
+                   WHERE b.start_rank=1 AND h.point_count>=?
+                   UNION ALL
+                   SELECT s.id,s.item_id,s.enhancement_key,s.enhancement,s.average_price,
+                          s.min_price,s.max_price,s.active_lots,s.observed_at,
+                          s.item_name,s.slot,s.rarity,h.point_count,'last' AS edge
+                   FROM latest_candidates l
+                   INNER JOIN valid_samples s ON s.id=l.id
+                   INNER JOIN history_stats h
+                     ON h.item_id=s.item_id AND h.enhancement_key=s.enhancement_key
+                   WHERE l.latest_rank=1 AND h.point_count>=?
                )
                SELECT id,item_id,enhancement_key,enhancement,average_price,min_price,max_price,
-                      active_lots,observed_at,item_name,slot,rarity,point_count,
-                      CASE WHEN first_rank=1 THEN 'first' ELSE 'last' END AS edge
-               FROM ranked
-               WHERE point_count >= ? AND (first_rank=1 OR last_rank=1)
-               ORDER BY item_id,enhancement_key,observed_at,id""",
-            (self.PRICE_MOVEMENT_MIN_POINTS,),
+                      active_lots,observed_at,item_name,slot,rarity,point_count,edge
+               FROM selected
+               ORDER BY item_id,enhancement_key,observed_at,id,edge""",
+            (
+                window_start,
+                self.PRICE_MOVEMENT_MIN_POINTS,
+                self.PRICE_MOVEMENT_MIN_POINTS,
+            ),
         ).fetchall()
         price_movers = self._build_price_movement_rankings(
             movement_rows, self.PRICE_MOVEMENT_MIN_POINTS, self.PRICE_MOVEMENT_LIMIT
