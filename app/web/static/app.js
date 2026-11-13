@@ -661,12 +661,27 @@ function renderChat(data) {
   `;
 }
 
+function bindChatWordMessageLinks(container) {
+  if (!container) return;
+  // Message cards are rendered after the initial module markup. Delegate the
+  // click from their stable parent so dynamically inserted player links work.
+  container.addEventListener("click", event => {
+    const button = event.target.closest?.("[data-player]");
+    if (!button || !container.contains(button)) return;
+    const login = button.dataset.player;
+    if (!login) return;
+    showPage("players");
+    loadPlayers().then(() => openPlayer(login));
+  });
+}
+
 function bindChatWordSearch(root) {
   const input = $("#chat-word-search-input", root);
   const result = $("#chat-word-search-result", root);
   const suggestions = $("#chat-word-suggestions", root);
   const messageResults = $("#chat-word-messages", root);
   if (!input || !result || !suggestions || !messageResults) return;
+  bindChatWordMessageLinks(messageResults);
 
   let searchTimer = null;
   let suggestionTimer = null;
