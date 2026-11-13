@@ -381,3 +381,18 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .chat-word-room { padding: 2px 6px; border-radius: 5px; background: rgba(109,164,245,.1); color: var(--text-secondary); }
 .chat-word-message-text { margin: 5px 0 0; color: var(--text); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
 .chat-word-index-note { margin: 10px 0 0; color: var(--muted); font-size: 10px; line-height: 1.45; }
+
+
+/* Configurable seller trade-cycle estimate */
+.auction-cycle-section { margin: 17px 0 15px; padding: 15px 0 0; border-top: 1px solid var(--border); }
+.auction-cycle-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.auction-cycle-head h4 { margin: 0; font-size: 12px; }
+.auction-cycle-head p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
+.auction-cycle-note, .auction-cycle-footnote { margin: 8px 0 11px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.auction-cycle-footnote { margin: 9px 0 0; }
+.auction-cycle-table { min-width: 1020px; }
+.auction-cycle-table td { white-space: nowrap; }
+.auction-cycle-table td:first-child { min-width: 140px; white-space: normal; }
+.auction-cycle-input { width: 96px; min-height: 34px; padding: 5px 8px; border: 1px solid var(--border-strong); border-radius: 7px; background: rgba(10,16,24,.72); color: var(--text); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; }
+.auction-cycle-input:focus { border-color: var(--accent-strong); outline: 2px solid rgba(109,164,245,.15); }
+.auction-cycle-table [data-auction-cycle-output="cash-result"] { color: #dceaff; font-variant-numeric: tabular-nums; }

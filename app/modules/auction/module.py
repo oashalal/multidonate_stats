@@ -1051,6 +1051,47 @@ class AuctionModule(BaseModule):
             estimated_gross_revenue - estimated_sales_commission
             if estimated_sales_commission is not None else None
         )
+        # A separate item-level view supports a configurable trade-cycle estimate.
+        # Lot price is the price of the whole lot; quantity is counted independently.
+        trade_rows = self.db.db.execute(
+            """SELECT l.item_id,
+                      COALESCE(MAX(NULLIF(c.name,'')), l.item_id) AS item_name,
+                      SUM(CASE WHEN l.active=1 THEN 1 ELSE 0 END) AS active_lots,
+                      SUM(CASE WHEN l.active=1
+                               THEN MAX(0,CAST(COALESCE(NULLIF(l.quantity,0),1) AS INTEGER))
+                               ELSE 0 END) AS active_quantity,
+                      SUM(CASE WHEN l.active=0 THEN 1 ELSE 0 END) AS disappeared_lots,
+                      SUM(CASE WHEN l.active=0
+                               THEN MAX(0,CAST(COALESCE(NULLIF(l.quantity,0),1) AS INTEGER))
+                               ELSE 0 END) AS disappeared_quantity,
+                      SUM(CASE WHEN l.active=0
+                                    AND typeof(l.price) IN ('integer','real') AND l.price>=0
+                               THEN l.price ELSE 0 END) AS gross_proceeds,
+                      SUM(CASE WHEN l.active=0
+                                    AND typeof(l.price) IN ('integer','real') AND l.price>=0
+                               THEN 1 ELSE 0 END) AS priced_disappeared_lots,
+                      SUM(CASE WHEN l.active=0
+                                    AND NOT (typeof(l.price) IN ('integer','real') AND l.price>=0)
+                               THEN 1 ELSE 0 END) AS unpriced_disappeared_lots
+               FROM auction_lots_current l
+               LEFT JOIN auction_catalog_items c ON c.item_id=l.item_id
+               WHERE l.seller_login=? AND l.item_id IS NOT NULL
+               GROUP BY l.item_id
+               ORDER BY disappeared_quantity DESC,active_quantity DESC,item_name COLLATE NOCASE""",
+            (normalized,),
+        ).fetchall()
+        trade_items = []
+        for trade_row in trade_rows:
+            item = dict(trade_row)
+            for key in (
+                "active_lots", "active_quantity", "disappeared_lots",
+                "disappeared_quantity", "priced_disappeared_lots",
+                "unpriced_disappeared_lots",
+            ):
+                item[key] = int(item.get(key) or 0)
+            item["gross_proceeds"] = item.get("gross_proceeds") or 0
+            item["pricing_complete"] = item["unpriced_disappeared_lots"] == 0
+            trade_items.append(item)
         return {
             "available": bool(lots or history),
             "stats": {
@@ -1066,6 +1107,7 @@ class AuctionModule(BaseModule):
             },
             "lots": lots,
             "history": history,
+            "trade_items": trade_items,
         }
 
     async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
