@@ -87,7 +87,16 @@ class NormalizedModuleTests(unittest.TestCase):
             self.assertEqual(item_profile["history"][0]["active_lots"], 1)
             self.assertEqual(item_profile["history"][0]["average_price"], 50)
             self.assertEqual(item_profile["history"][0]["average_enhancement"], 3)
-            self.assertEqual((await auction.search_items("TEST SW"))["items"][0]["item_id"], "gladius")
+            initial_search = await auction.search_items("TEST SW")
+            self.assertEqual(initial_search["items"][0]["item_id"], "gladius")
+            self.assertEqual(initial_search["items"][0]["enhancement_prices"], [{
+                "enhancement": 3,
+                "active_lots": 1,
+                "total_quantity": 2,
+                "average_price": 50.0,
+                "min_price": 50.0,
+                "max_price": 50.0,
+            }])
             filtered = await auction.search_items("", 20, "common", "weapon")
             self.assertEqual(filtered["total"], 1)
             self.assertEqual(filtered["items"][0]["item_id"], "gladius")
@@ -115,6 +124,12 @@ class NormalizedModuleTests(unittest.TestCase):
             self.assertEqual(weighted["current"]["max_price"], 50)
             self.assertEqual(weighted["history"][-1]["average_price"], round(130 / 3, 2))
             self.assertEqual(weighted["history"][-1]["average_enhancement"], 2)
+            weighted_search = await auction.search_items("gladius")
+            weighted_prices = {
+                row["enhancement"]: row["average_price"]
+                for row in weighted_search["items"][0]["enhancement_prices"]
+            }
+            self.assertEqual(weighted_prices, {1: 30.0, 3: 50.0})
 
             changed = json.loads(json.dumps(with_second_lot))
             changed["lots"][0]["p"] = 150
@@ -123,6 +138,11 @@ class NormalizedModuleTests(unittest.TestCase):
             changed_profile = await auction.item_profile("gladius")
             self.assertAlmostEqual(changed_profile["current"]["average_price"], 60, places=2)
             self.assertEqual(changed_profile["history"][-1]["average_enhancement"], 3)
+            changed_prices = {
+                row["enhancement"]: row["average_price"]
+                for row in (await auction.search_items("gladius"))["items"][0]["enhancement_prices"]
+            }
+            self.assertEqual(changed_prices, {1: 30.0, 5: 75.0})
             self.assertEqual(len(changed_profile["history"]), 3)
 
             # When the listing disappears, the current state becomes zero and the chart records it.

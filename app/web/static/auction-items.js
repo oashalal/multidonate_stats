@@ -239,14 +239,25 @@ async function loadAuctionItemSearch(query, root) {
       results.innerHTML = empty(query ? "Ничего не найдено" : "Предметы пока не встречались", query ? "Попробуй другое название или ID." : "");
       return;
     }
-    results.innerHTML = items.map(item =>
-      '<button type="button" class="auction-item-result" data-auction-item="' + escapeHtml(item.item_id) + '">' +
-      '<span><strong>' + escapeHtml(item.name || item.item_id) + '</strong><small>' +
-      escapeHtml(SLOT_LABELS[item.slot] || item.slot || "Тип не указан") + ' · ' +
-      escapeHtml(RARITY_LABELS[item.rarity] || item.rarity || "Редкость не указана") +
-      '</small></span><span class="auction-item-result-meta"><b>' +
-      numberText(item.active_lots) + '</b><small>активных лотов</small></span></button>'
-    ).join("");
+    results.innerHTML = items.map(item => {
+      const enhancementPrices = Array.isArray(item.enhancement_prices) ? item.enhancement_prices : [];
+      const priceHtml = enhancementPrices.length
+        ? '<span class="auction-item-result-price-list"><small>Средняя цена за штуку</small><span class="auction-item-result-price-values">' +
+          enhancementPrices.map(row => {
+            const enhancementLabel = row.enhancement == null ? "Заточка не указана" :
+              row.enhancement === 0 ? "Без заточки (+0)" : "+" + row.enhancement;
+            const averagePrice = row.average_price == null ? "—" : numberText(row.average_price);
+            return '<span><b>' + escapeHtml(enhancementLabel) + '</b> ' +
+              escapeHtml(averagePrice) + '</span>';
+          }).join("") + '</span></span>'
+        : "";
+      return '<button type="button" class="auction-item-result" data-auction-item="' + escapeHtml(item.item_id) + '">' +
+        '<span class="auction-item-result-main"><strong>' + escapeHtml(item.name || item.item_id) + '</strong><small>' +
+        escapeHtml(SLOT_LABELS[item.slot] || item.slot || "Тип не указан") + ' · ' +
+        escapeHtml(RARITY_LABELS[item.rarity] || item.rarity || "Редкость не указана") +
+        '</small>' + priceHtml + '</span><span class="auction-item-result-meta"><b>' +
+        numberText(item.active_lots) + '</b><small>активных лотов</small></span></button>';
+    }).join("");
   } catch {
     if (seq === state.seq.auctionSearch && root.isConnected) results.innerHTML = empty("Не удалось найти предметы", "Обнови раздел и попробуй снова.");
   }
