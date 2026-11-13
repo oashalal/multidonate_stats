@@ -1,7 +1,77 @@
+function renderAuctionPriceMovementTable(rows, emptyText) {
+  return table([
+    {
+      label: "Предмет",
+      render: row => '<button type="button" class="text-link" data-auction-item="' +
+        escapeHtml(row.item_id || "") + '">' + escapeHtml(row.item_name || row.item_id || "Неизвестный предмет") +
+        '</button>' + (row.slot ? '<small class="cell-sub">' +
+          escapeHtml(SLOT_LABELS[row.slot] || row.slot) + '</small>' : ""),
+    },
+    {
+      label: "Заточка",
+      render: row => row.enhancement == null ? "Не указана" : "+" + escapeHtml(row.enhancement),
+    },
+    {
+      label: "Цена: первая → последняя",
+      render: row => numberText(row.first_price) + " → " + numberText(row.last_price),
+    },
+    {
+      label: "Изменение",
+      render: row => {
+        const percent = Number(row.change_percent);
+        const absolute = Number(row.change_absolute);
+        const percentLabel = (percent > 0 ? "+" : "") + numberText(percent) + "%";
+        const absoluteLabel = (absolute > 0 ? "+" : "") + numberText(absolute);
+        return '<strong>' + escapeHtml(percentLabel) + '</strong><small class="cell-sub">' +
+          escapeHtml(absoluteLabel) + '</small>';
+      },
+    },
+    {
+      label: "Период",
+      render: row => {
+        const from = Number(row.first_observed_at_ms);
+        const to = Number(row.last_observed_at_ms);
+        if (!Number.isFinite(from) || !Number.isFinite(to)) return "—";
+        return escapeHtml(shortDate(new Date(from).toISOString())) + " — " +
+          escapeHtml(shortDate(new Date(to).toISOString()));
+      },
+    },
+    { label: "Точек", render: row => numberText(row.point_count) },
+  ], rows || [], emptyText);
+}
+
 function renderAuction(data) {
-  const lots = data.lots || [];
   const counts = data.counts || {};
-  let html = '<section class="panel content-panel auction-item-browser">';
+  const movers = data.price_movers || {};
+  const minimumPoints = Number(movers.minimum_points) || 3;
+
+  let html = '<section class="panel content-panel auction-market-summary"><div class="metric-grid auction-market-metrics">';
+  html += metric("Предметов в каталоге", numberText(counts.catalog_items || 0));
+  html += metric("Активных лотов", numberText(counts.active_lots || 0));
+  html += metric("Продавцов", numberText(counts.sellers || 0));
+  html += metric("Ценовых точек", numberText(counts.price_points || 0));
+  html += '</div></section>';
+
+  html += '<div class="chat-ranking-grid auction-price-movers">';
+  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подорожали</h2><p>Топ-5 по росту цены от первой до последней точки · минимум ' +
+    minimumPoints + ' точек на каждую заточку</p></div><span class="count-chip">Топ 5</span></div>';
+  html += renderAuctionPriceMovementTable(
+    movers.increased,
+    'Пока нет позиций с ростом цены и минимум ' + minimumPoints + ' ценовыми точками.'
+  );
+  html += '</section>';
+
+  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подешевели</h2><p>Топ-5 по снижению цены от первой до последней точки · минимум ' +
+    minimumPoints + ' точек на каждую заточку</p></div><span class="count-chip">Топ 5</span></div>';
+  html += renderAuctionPriceMovementTable(
+    movers.decreased,
+    'Пока нет позиций со снижением цены и минимум ' + minimumPoints + ' ценовыми точками.'
+  );
+  html += '</section></div>';
+
+  html += '<p class="auction-history-note">Каждая строка — отдельная комбинация предмета и уровня заточки. Изменение рассчитано в процентах и абсолютных единицах между самой ранней и самой поздней сохранёнными точками истории; показана динамика исторических ценовых значений, а не прогноз.</p>';
+
+  html += '<section class="panel content-panel auction-item-browser">';
   html += '<div class="panel-head"><div><h2>Статистика предмета</h2><p>Поиск по предметам, которые хотя бы раз встречались в данных аукциона</p></div><span class="count-chip">' + numberText(counts.catalog_items || 0) + '</span></div>';
   html += '<label class="search auction-item-search"><span>⌕</span><input id="auction-item-search" type="search" placeholder="Название предмета или ID…" autocomplete="off"></label>';
   html += '<div class="auction-item-filters">';
@@ -10,15 +80,6 @@ function renderAuction(data) {
   html += '</div>';
   html += '<div id="auction-item-results" class="auction-item-results">' + empty("Загружаем список предметов…") + '</div>';
   html += '<div id="auction-item-profile" class="auction-item-profile">' + empty("Выбери предмет", "Здесь появятся текущие цены и история наблюдений; заточка отображается, когда она встречалась у предмета.") + '</div></section>';
-
-  html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сейчас продаётся</h2><p>Текущие объявления игроков</p></div><span class="count-chip">' + numberText(counts.active_lots || 0) + '</span></div>';
-  html += table([
-    { label: "Предмет", render: r => '<button type="button" class="text-link" data-auction-item="' + escapeHtml(r.item_id || "") + '">' + escapeHtml(r.item_name || "Неизвестный предмет") + '</button>' },
-    { label: "Продавец", render: r => r.seller_login ? '<button class="text-link" data-player="' + escapeHtml(r.seller_login) + '">' + escapeHtml(r.seller_name || r.seller_login) + '</button>' : "—" },
-    { label: "Кол-во", render: r => numberText(r.quantity) },
-    { label: "Цена", render: r => '<strong>' + numberText(r.price) + '</strong>' },
-    { label: "Улучшение", render: r => r.enhancement == null ? "—" : "+" + escapeHtml(r.enhancement) },
-  ], lots, "На аукционе пока нет объявлений.") + '</section>';
 
   return html;
 }

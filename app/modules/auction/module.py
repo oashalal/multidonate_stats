@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from app.core.config import settings
@@ -13,6 +14,8 @@ class AuctionModule(BaseModule):
     display_name = "Аукцион"
     description = "Текущие объявления, продавцы, каталог предметов и динамика цен."
     interval_seconds = 120
+    PRICE_MOVEMENT_MIN_POINTS = 3
+    PRICE_MOVEMENT_LIMIT = 5
 
     def __init__(self, ctx: ModuleContext):
         super().__init__(ctx)
@@ -441,6 +444,102 @@ class AuctionModule(BaseModule):
                  observed_at, observed_at),
             )
 
+    @staticmethod
+    def _build_price_movement_rankings(
+        rows: list[Any], min_points: int = 3, limit: int = 5
+    ) -> dict[str, Any]:
+        """Build percentage movers from the oldest/newest observed price point per enhancement."""
+        grouped: dict[tuple[str, int | float | None], dict[str, Any]] = {}
+        for row in rows:
+            item_id = str(row["item_id"] or "").strip()
+            edge = row["edge"]
+            if not item_id or edge not in {"first", "last"}:
+                continue
+            try:
+                price = float(row["price"])
+                observed_at_ms = int(row["observed_at_ms"])
+                point_count = int(row["point_count"])
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(price) or price <= 0 or observed_at_ms <= 0:
+                continue
+
+            raw_enhancement = row["enhancement"]
+            if raw_enhancement is None:
+                enhancement = None
+            else:
+                try:
+                    numeric_enhancement = float(raw_enhancement)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not math.isfinite(numeric_enhancement) or numeric_enhancement < 0:
+                    continue
+                enhancement = (
+                    int(numeric_enhancement)
+                    if numeric_enhancement.is_integer()
+                    else numeric_enhancement
+                )
+
+            key = (item_id, enhancement)
+            group = grouped.setdefault(key, {
+                "item_id": item_id,
+                "item_name": str(row["item_name"] or item_id),
+                "slot": row["slot"],
+                "rarity": row["rarity"],
+                "enhancement": enhancement,
+                "point_count": point_count,
+                "first": None,
+                "last": None,
+            })
+            group["point_count"] = max(group["point_count"], point_count)
+            group[edge] = {
+                "price": price,
+                "observed_at_ms": observed_at_ms,
+            }
+
+        increased: list[dict[str, Any]] = []
+        decreased: list[dict[str, Any]] = []
+        for group in grouped.values():
+            first = group["first"]
+            last = group["last"]
+            if group["point_count"] < min_points or first is None or last is None:
+                continue
+            delta = last["price"] - first["price"]
+            if abs(delta) < 1e-12:
+                continue
+            movement = {
+                "item_id": group["item_id"],
+                "item_name": group["item_name"],
+                "slot": group["slot"],
+                "rarity": group["rarity"],
+                "enhancement": group["enhancement"],
+                "first_price": round(first["price"], 2),
+                "last_price": round(last["price"], 2),
+                "change_absolute": round(delta, 2),
+                "change_percent": round(delta / first["price"] * 100, 2),
+                "point_count": group["point_count"],
+                "first_observed_at_ms": first["observed_at_ms"],
+                "last_observed_at_ms": last["observed_at_ms"],
+            }
+            (increased if delta > 0 else decreased).append(movement)
+
+        stable_name = lambda row: (
+            row["item_name"].casefold(), row["item_id"], str(row["enhancement"])
+        )
+        increased.sort(key=lambda row: (
+            -row["change_percent"], -row["change_absolute"], *stable_name(row)
+        ))
+        decreased.sort(key=lambda row: (
+            row["change_percent"], row["change_absolute"], *stable_name(row)
+        ))
+        safe_limit = max(1, min(int(limit), 20))
+        return {
+            "minimum_points": max(2, int(min_points)),
+            "top_count": safe_limit,
+            "increased": increased[:safe_limit],
+            "decreased": decreased[:safe_limit],
+        }
+
     async def search_items(
         self, query: str = "", limit: int = 20, rarity: str = "", slot: str = ""
     ) -> dict[str, Any]:
@@ -673,6 +772,37 @@ class AuctionModule(BaseModule):
             "sellers": int(db.execute("SELECT COUNT(DISTINCT seller_login) FROM auction_lots_current WHERE seller_login IS NOT NULL").fetchone()[0]),
             "price_points": int(db.execute("SELECT COUNT(*) FROM auction_price_points").fetchone()[0]),
         }
+        movement_rows = db.execute(
+            """WITH ranked AS (
+                   SELECT p.id,p.item_id,p.value_0 AS price,p.value_1 AS enhancement,
+                          p.observed_at_ms,
+                          COALESCE(NULLIF(c.name,''),p.item_id) AS item_name,c.slot,c.rarity,
+                          COUNT(*) OVER (PARTITION BY p.item_id,p.value_1) AS point_count,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY p.item_id,p.value_1
+                              ORDER BY p.observed_at_ms ASC,p.id ASC
+                          ) AS first_rank,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY p.item_id,p.value_1
+                              ORDER BY p.observed_at_ms DESC,p.id DESC
+                          ) AS last_rank
+                   FROM auction_price_points p
+                   LEFT JOIN auction_catalog_items c ON c.item_id=p.item_id
+                   WHERE p.value_0 > 0
+                     AND p.observed_at_ms IS NOT NULL
+                     AND p.observed_at_ms > 0
+               )
+               SELECT id,item_id,price,enhancement,observed_at_ms,item_name,slot,rarity,
+                      point_count,
+                      CASE WHEN first_rank=1 THEN 'first' ELSE 'last' END AS edge
+               FROM ranked
+               WHERE point_count >= ? AND (first_rank=1 OR last_rank=1)
+               ORDER BY item_id,enhancement,observed_at_ms,id""",
+            (self.PRICE_MOVEMENT_MIN_POINTS,),
+        ).fetchall()
+        price_movers = self._build_price_movement_rankings(
+            movement_rows, self.PRICE_MOVEMENT_MIN_POINTS, self.PRICE_MOVEMENT_LIMIT
+        )
         items = [dict(r) for r in db.execute(
             "SELECT item_id,name,slot,rarity,role,gear,stats_json FROM auction_catalog_items ORDER BY name,item_id LIMIT ?",
             (max(1, min(limit, 200)),),
@@ -705,7 +835,8 @@ class AuctionModule(BaseModule):
             try: item["stats"] = json.loads(item.pop("stats_json"))
             except (ValueError, TypeError): item["stats"] = None
         return {"kind": "auction", "counts": counts, "config": config, "items": items,
-                "lots": lots, "price_points": price_points, "reference_values": reference_values}
+                "lots": lots, "price_points": price_points, "price_movers": price_movers,
+                "reference_values": reference_values}
 
 
 MODULE_CLASS = AuctionModule
