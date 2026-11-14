@@ -428,13 +428,13 @@ function renderAuctionCharts(profile, period = "all", metricKey = "average_price
     escapeHtml(row[1]) + '</button>'
   ).join("");
   html += '</div></div>';
-  html += '<div class="auction-chart-periods" role="group" aria-label="Период истории аукциона">';
+  html += '<div class="auction-history-chart-choice"><span>Период</span><div class="auction-chart-periods" role="group" aria-label="Период истории аукциона">';
   html += periods.map(([key, label]) =>
     '<button type="button" class="auction-chart-period' + (selectedPeriod === key ? ' is-active' : '') +
     '" data-auction-chart-period="' + key + '" aria-pressed="' + (selectedPeriod === key ? 'true' : 'false') + '">' +
     label + '</button>'
   ).join("");
-  html += '</div></div></div>';
+  html += '</div></div></div></div>';
 
   if (filteredHistory.length) {
     html += '<div class="auction-chart-single">' +
