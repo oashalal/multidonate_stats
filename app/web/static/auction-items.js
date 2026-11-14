@@ -293,7 +293,7 @@ function renderAuctionCharts(profile, period = "all") {
     ["all", "За всё время"],
     ["week", "За неделю · новые лоты"],
     ["day", "За день · новые лоты"],
-    ["hour", "За час · новые лоты"],
+    ["hour", "За последний час · новые лоты"],
   ];
 
   let html = '<div class="auction-charts"><div class="auction-chart-toolbar">';
@@ -565,7 +565,7 @@ function bindAuctionItemControls(root) {
     root.addEventListener("pointerleave", event => {
       const svg = event.target.closest(".auction-line-chart");
       if (svg && root.contains(svg)) hideAuctionChartCursor(svg);
-    });
+    }, true);
     root.addEventListener("focusin", event => {
       const point = event.target.closest("[data-auction-chart-point]");
       if (point && root.contains(point)) showAuctionChartPoint(point);

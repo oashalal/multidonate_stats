@@ -174,6 +174,6 @@ test("selected item profile shows per-enhancement current price detail", () => {
     history_point_count: 4,
   });
   assert.ok(html.includes("Средняя цена за штуку"), html);
-  assert.ok(html.includes("Заточки"), html);
+  assert.ok(html.includes("Лоты по уровню заточки"), html);
   assert.ok(html.includes("40–60"), html);
 });

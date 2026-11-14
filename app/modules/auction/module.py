@@ -1443,6 +1443,29 @@ class AuctionModule(BaseModule):
                     has_enhancement = True
                     break
 
+        cohort_group_key = (
+            "unknown" if selected_enhancement is None
+            else str(selected_enhancement)
+        ) if enhancement_selected else "all"
+        cohort_history: dict[str, list[dict[str, Any]]] = {}
+        cohort_history_point_counts: dict[str, int] = {}
+        for window_key in ("hour", "day", "week"):
+            cohort_filter = "item_id=? AND window_key=? AND enhancement_key=?"
+            cohort_params = (normalized_id, window_key, cohort_group_key)
+            cohort_history_point_counts[window_key] = int(db.execute(
+                f"SELECT COUNT(*) FROM auction_item_listing_cohort_samples WHERE {cohort_filter}",
+                cohort_params,
+            ).fetchone()[0])
+            cohort_rows = db.execute(
+                """SELECT active_lots,total_quantity,priced_lots,average_price,min_price,max_price,
+                          observed_at,last_seen_at,seen_count
+                   FROM auction_item_listing_cohort_samples
+                   WHERE item_id=? AND window_key=? AND enhancement_key=?
+                   ORDER BY id DESC LIMIT ?""",
+                (normalized_id, window_key, cohort_group_key, safe_history_limit),
+            ).fetchall()
+            cohort_history[window_key] = [dict(row) for row in reversed(cohort_rows)]
+
         current = dict(current_row)
         current["lot_count"] = int(current["lot_count"] or 0)
         current["total_quantity"] = int(current["total_quantity"] or 0)
