@@ -356,7 +356,7 @@ function auctionLineChart(points, key, title, suffix) {
     '<div class="auction-chart-head"><h4>' + escapeHtml(title) + '</h4><span>' + series.length + ' точек</span></div>' +
     '<div class="auction-chart-tooltip" data-auction-chart-tooltip aria-live="polite">Наведи курсор на любую высоту графика</div>' +
     '<svg class="auction-line-chart" viewBox="0 0 ' + width + ' ' + height + '" ' +
-      'data-chart-width="' + width + '" data-chart-points="' + escapeHtml(JSON.stringify(chartPoints)) + '" ' +
+      'data-chart-width="' + width + '" data-chart-points=\'' + escapeHtml(JSON.stringify(chartPoints)) + '\' ' +
       'data-chart-label="' + escapeHtml(title) + '" data-chart-suffix="' + escapeHtml(suffix) + '" ' +
       'role="img" aria-label="' + escapeHtml(title) + '">' +
       grid + '<path d="' + path + '" class="auction-chart-line"/>' +

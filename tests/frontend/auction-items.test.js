@@ -192,10 +192,11 @@ test("auction chart positions points by elapsed time and shows five evenly space
     { observed_at: "2026-11-14T10:00:00Z", value: 10 },
   ], "value", "Цена", "");
 
-  const markers = [...html.matchAll(/data-chart-index="([0-9]+)" data-chart-x="([^"]+)"/g)];
-  assert.equal(markers.length, 3, html);
-  assert.deepEqual(markers.map(match => Number(match[1])), [0, 1, 2]);
-  const x = markers.map(match => Number(match[2]));
+  const pointMatch = html.match(/data-chart-points='([^']+)'/);
+  assert.ok(pointMatch, html);
+  const points = JSON.parse(pointMatch[1]);
+  assert.equal(points.length, 3);
+  const x = points.map(point => point.x);
   assert.ok(Math.abs(x[0] - 82) < 0.01, JSON.stringify(x));
   assert.ok(Math.abs(x[1] - (82 + 894 / 9)) < 0.01, JSON.stringify(x));
   assert.ok(Math.abs(x[2] - 976) < 0.01, JSON.stringify(x));
@@ -215,9 +216,9 @@ test("auction chart keeps duplicate timestamps at the same horizontal coordinate
     { observed_at: "2026-11-14T10:00:00Z", value: 12 },
     { observed_at: "2026-11-14T10:00:00Z", value: 18 },
   ], "value", "Цена", "");
-  const markers = [...html.matchAll(/data-chart-index="([0-9]+)" data-chart-x="([^"]+)"/g)];
-  assert.equal(markers.length, 2);
-  assert.equal(Number(markers[0][2]), Number(markers[1][2]));
+  const points = JSON.parse(html.match(/data-chart-points='([^']+)'/)[1]);
+  assert.equal(points.length, 2);
+  assert.equal(points[0].x, points[1].x);
   assert.equal((html.match(/data-chart-time-tick="1"/g) || []).length, 5);
 });
 
@@ -409,7 +410,7 @@ test("dense auction series use a shape-preserving smooth curve without visible p
   assert.ok(!html.includes("data-auction-chart-point"), "point marker nodes must be absent");
   assert.ok(!html.includes("auction-chart-active-dot"), "hover dots must be absent");
   assert.ok(html.includes('data-auction-chart-hit-area tabindex="0" role="slider"'));
-  const chartPoints = JSON.parse(html.match(/data-chart-points="([^"]+)"/)[1]);
+  const chartPoints = JSON.parse(html.match(/data-chart-points='([^']+)'/)[1]);
   assert.equal(chartPoints.length, points.length, "all source samples remain available for tooltips");
 });
 
