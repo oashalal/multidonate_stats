@@ -213,10 +213,11 @@ function auctionLineChart(points, key, title, suffix) {
     at: point.observed_at,
     time: new Date(point.observed_at).getTime(),
     value: point[key] == null ? null : Number(point[key]),
-  })).filter(point => Number.isFinite(point.time) && Number.isFinite(point.value));
+  })).filter(point => Number.isFinite(point.time) && Number.isFinite(point.value))
+    .sort((a, b) => a.time - b.time);
   if (!series.length) return empty("Нет данных для графика «" + title.toLowerCase() + "».");
 
-  const width = 1000, height = 340, left = 82, right = 24, top = 22, bottom = 48;
+  const width = 1000, height = 340, left = 82, right = 24, top = 22, bottom = 54;
   let min = Math.min.apply(null, series.map(point => point.value));
   let max = Math.max.apply(null, series.map(point => point.value));
   if (min === max) {
@@ -230,10 +231,13 @@ function auctionLineChart(points, key, title, suffix) {
   }
   const plotWidth = width - left - right;
   const plotHeight = height - top - bottom;
-  const x = index => left + (series.length === 1 ? plotWidth / 2 : index / (series.length - 1) * plotWidth);
+  const firstTime = series[0].time;
+  const lastTime = series[series.length - 1].time;
+  const timeSpan = lastTime - firstTime;
+  const x = point => left + (timeSpan === 0 ? plotWidth / 2 : (point.time - firstTime) / timeSpan * plotWidth);
   const y = value => top + (max - value) / (max - min) * plotHeight;
   const path = series.map((point, index) =>
-    (index ? "L" : "M") + x(index).toFixed(1) + "," + y(point.value).toFixed(1)
+    (index ? "L" : "M") + x(point).toFixed(1) + "," + y(point.value).toFixed(1)
   ).join(" ");
 
   let grid = "";
@@ -244,11 +248,40 @@ function auctionLineChart(points, key, title, suffix) {
     grid += '<text x="' + (left-10) + '" y="' + (yy+7) + '" text-anchor="end" class="auction-chart-axis">' + escapeHtml(numberText(value)) + '</text></g>';
   }
 
+  const axisLabel = timestamp => {
+    const date = new Date(timestamp);
+    if (timeSpan <= 24 * 60 * 60 * 1000) {
+      return date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    }
+    if (timeSpan <= 14 * 24 * 60 * 60 * 1000) {
+      return date.toLocaleString("ru-RU", {
+        day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+      });
+    }
+    return date.toLocaleDateString("ru-RU", {
+      day: "2-digit", month: "2-digit", year: "2-digit",
+    });
+  };
+  const baselineY = top + plotHeight;
+  let timeTicks = "";
+  for (let index = 0; index < 5; index++) {
+    const timestamp = firstTime + timeSpan * index / 4;
+    const tickX = left + (timeSpan === 0 ? plotWidth / 2 : index / 4 * plotWidth);
+    const anchor = index === 0 ? "start" : index === 4 ? "end" : "middle";
+    const label = axisLabel(timestamp);
+    timeTicks += '<g class="auction-chart-time-tick" data-chart-time-tick="1" data-chart-time="' +
+      new Date(timestamp).toISOString() + '" data-chart-x="' + tickX.toFixed(1) + '">' +
+      '<line x1="' + tickX.toFixed(1) + '" y1="' + baselineY + '" x2="' + tickX.toFixed(1) +
+      '" y2="' + (baselineY + 5) + '" class="auction-chart-tick"/>' +
+      '<text x="' + tickX.toFixed(1) + '" y="' + (height - 12) + '" text-anchor="' + anchor +
+      '" class="auction-chart-axis">' + escapeHtml(label) + '</text></g>';
+  }
+
   const markerEvery = Math.max(1, Math.ceil(series.length / 36));
   let markers = "";
   series.forEach((point, index) => {
     if (index % markerEvery !== 0 && index !== series.length - 1) return;
-    markers += '<circle cx="' + x(index) + '" cy="' + y(point.value) + '" r="4" class="auction-chart-dot" ' +
+    markers += '<circle cx="' + x(point) + '" cy="' + y(point.value) + '" r="4" class="auction-chart-dot" ' +
       'data-auction-chart-point="1" data-chart-index="' + index + '" data-chart-at="' + escapeHtml(point.at) + '" ' +
       'data-chart-label="' + escapeHtml(title) + '" data-chart-value="' + escapeHtml(point.value) + '" ' +
       'data-chart-suffix="' + escapeHtml(suffix) + '" tabindex="0" role="button" aria-label="' +
@@ -256,8 +289,8 @@ function auctionLineChart(points, key, title, suffix) {
       '<title>' + escapeHtml(dateText(point.at)) + ': ' + escapeHtml(numberText(point.value)) +
       escapeHtml(suffix) + '</title></circle>';
   });
-  const chartPoints = series.map((point, index) => ({
-    x: x(index), y: y(point.value), at: point.at, value: point.value,
+  const chartPoints = series.map(point => ({
+    x: Number(x(point).toFixed(3)), y: Number(y(point.value).toFixed(3)), at: point.at, value: point.value,
   }));
 
   return '<section class="auction-chart-card">' +
@@ -270,15 +303,13 @@ function auctionLineChart(points, key, title, suffix) {
       grid + '<path d="' + path + '" class="auction-chart-line"/>' + markers +
       '<rect x="' + left + '" y="' + top + '" width="' + plotWidth + '" height="' + plotHeight + '" ' +
         'class="auction-chart-hit-area" aria-hidden="true"/>' +
-      '<line x1="' + left + '" y1="' + top + '" x2="' + left + '" y2="' + (top+plotHeight) + '" ' +
+      '<line x1="' + left + '" y1="' + top + '" x2="' + left + '" y2="' + baselineY + '" ' +
         'class="auction-chart-crosshair" data-auction-chart-crosshair visibility="hidden"/>' +
       '<circle cx="' + left + '" cy="' + top + '" r="6" class="auction-chart-active-dot" ' +
         'data-auction-chart-active-dot visibility="hidden"/>' +
-      '<text x="' + left + '" y="' + (height-12) + '" class="auction-chart-axis">' + escapeHtml(shortDate(series[0].at)) + '</text>' +
-      '<text x="' + (width-right) + '" y="' + (height-12) + '" text-anchor="end" class="auction-chart-axis">' + escapeHtml(shortDate(series[series.length-1].at)) + '</text>' +
+      timeTicks +
     '</svg></section>';
 }
-
 function renderAuctionCharts(profile, period = "all") {
   const fullHistory = Array.isArray(profile.history) ? profile.history : [];
   const cohortHistory = profile.cohort_history || {};
