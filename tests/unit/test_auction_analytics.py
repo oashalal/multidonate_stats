@@ -87,6 +87,23 @@ class AuctionAnalyticsTests(unittest.TestCase):
         self.assertEqual(seen_count, 2)
         self.assertEqual(sample_count, 1)
 
+    def test_returning_to_a_previous_market_state_creates_a_new_point(self):
+        async def scenario(auction):
+            state_a = {"lots": [lot("a", "sword", 100)]}
+            state_b = {"lots": [lot("b", "sword", 200)]}
+            await auction._ingest_auction(state_a)
+            await auction._ingest_auction(state_b)
+            await auction._ingest_auction(state_a)
+            return auction.db.db.execute(
+                "SELECT active_lots,gross_asking_value FROM auction_market_samples ORDER BY id"
+            ).fetchall()
+
+        rows = run_with_module(scenario)
+        self.assertEqual(
+            [(row["active_lots"], row["gross_asking_value"]) for row in rows],
+            [(1, 100), (1, 200), (1, 100)],
+        )
+
     def test_item_search_sorts_and_pages_without_changing_total(self):
         async def scenario(auction):
             await auction._ingest_auction({

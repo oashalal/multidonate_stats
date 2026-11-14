@@ -740,11 +740,10 @@ class AuctionModule(BaseModule):
         })
         db = self.db.db
         previous = db.execute(
-            """SELECT id,observed_at FROM auction_market_samples
-               WHERE sample_hash=? ORDER BY id DESC LIMIT 1""",
-            (digest,),
+            """SELECT id,sample_hash,observed_at FROM auction_market_samples
+               ORDER BY id DESC LIMIT 1"""
         ).fetchone()
-        if previous:
+        if previous and previous["sample_hash"] == digest:
             try:
                 elapsed = (
                     datetime.fromisoformat(observed_at)
