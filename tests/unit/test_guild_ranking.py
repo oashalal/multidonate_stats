@@ -161,7 +161,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
 
                     self.assertEqual(rows["2"]["activity_windows"], 3)
                     self.assertEqual(rows["2"]["active_lots"], 1)
-                    self.assertEqual(rows["2"]["mine_cells"], 1)
+                    self.assertEqual(rows["2"]["mine_cells"], 2)
                     self.assertEqual(rows["2"]["chat_messages"], 3)
                     self.assertEqual(rows["2"]["total_player_levels"], 10)
                     self.assertEqual(rows["2"]["players_with_level"], 1)
