@@ -124,6 +124,8 @@ class MineModule(BaseModule):
             );
             CREATE INDEX IF NOT EXISTS idx_mine_cell_player
                 ON mine_cell_contributions(login, last_seen_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_mine_cell_context_login
+                ON mine_cell_contributions(context,login);
 
             CREATE TABLE IF NOT EXISTS mine_leaderboard_observations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -808,6 +810,46 @@ class MineModule(BaseModule):
         except (ValueError, TypeError):
             item["data"] = None
         return item
+
+    def guild_member_metrics(self, logins: set[str]) -> dict[str, dict[str, int]]:
+        """Aggregate observed mine-cell participation and known character levels."""
+        normalized = sorted({
+            login for raw in logins if (login := valid_login(raw))
+        })
+        result: dict[str, dict[str, int]] = {}
+        batch_size = 400
+        for offset in range(0, len(normalized), batch_size):
+            batch = normalized[offset:offset + batch_size]
+            placeholders = ",".join("?" for _ in batch)
+            cell_rows = self.db.db.execute(
+                f"""
+                SELECT login, COUNT(*) AS mine_cells
+                FROM mine_cell_contributions
+                WHERE context=? AND login IN ({placeholders})
+                GROUP BY login
+                """,
+                [settings.mine_context, *batch],
+            ).fetchall()
+            for row in cell_rows:
+                login = str(row["login"]).casefold()
+                result.setdefault(login, {})["mine_cells"] = int(row["mine_cells"] or 0)
+
+            level_rows = self.db.db.execute(
+                f"""
+                SELECT login,
+                       CASE WHEN typeof(level) IN ('integer','real') AND level>=0
+                            THEN CAST(level AS INTEGER) ELSE NULL END AS player_level
+                FROM mine_player_profiles
+                WHERE login IN ({placeholders})
+                """,
+                batch,
+            ).fetchall()
+            for row in level_rows:
+                if row["player_level"] is None:
+                    continue
+                login = str(row["login"]).casefold()
+                result.setdefault(login, {})["player_level"] = int(row["player_level"])
+        return result
 
     async def player_profile(self, login: str) -> dict[str, Any]:
         normalized = valid_login(login)
