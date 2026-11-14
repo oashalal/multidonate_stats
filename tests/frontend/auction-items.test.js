@@ -19,6 +19,7 @@ function loadAuctionRenderer() {
     table: (_headers, rows, emptyText) => rows?.length ? "<table></table>" : `<div>${emptyText}</div>`,
     escapeHtml: value => String(value ?? ""),
     SLOT_LABELS: {},
+    RARITY_LABELS: {},
     shortDate: value => String(value ?? ""),
     dateText: value => String(value ?? ""),
   };

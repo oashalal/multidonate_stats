@@ -1009,9 +1009,10 @@ class AuctionModule(BaseModule):
                 row["name"].casefold(), row["item_id"].casefold()
             ))
         elif selected_sort == "recent":
-            found.sort(key=lambda row: (
-                -int(row["active_lots"]), str(row["last_seen_at"] or ""), row["name"].casefold()
-            ))
+            found.sort(
+                key=lambda row: str(row["last_seen_at"] or ""),
+                reverse=True,
+            )
         elif selected_sort == "lots":
             found.sort(key=lambda row: (
                 -int(row["active_lots"]), -int(row["total_quantity"]), row["name"].casefold()
@@ -1029,10 +1030,15 @@ class AuctionModule(BaseModule):
                 -float(row["gross_asking_value"] or 0), row["name"].casefold()
             ))
         else:
-            found.sort(key=lambda row: (
-                row["_relevance"], -int(row["active_lots"]),
-                str(row["last_seen_at"] or ""), row["name"].casefold()
-            ))
+            # Stable multi-pass sort keeps exact-ID/name matches first, then favors
+            # busy items and the most recently observed market state.
+            found.sort(key=lambda row: row["name"].casefold())
+            found.sort(
+                key=lambda row: str(row["last_seen_at"] or ""),
+                reverse=True,
+            )
+            found.sort(key=lambda row: -int(row["active_lots"]))
+            found.sort(key=lambda row: row["_relevance"])
 
         total = len(found)
         safe_limit = max(1, min(int(limit), 100))
