@@ -304,7 +304,7 @@ test("new-lot mode falls back to the longest available cohort when period is all
     },
   }, "all", "average_price", "new_lots");
 
-  assert.ok(html.includes('value="new_lots" selected'), html);
+  assert.ok(html.includes('data-auction-chart-data-mode="new_lots" aria-pressed="true"'), html);
   assert.ok(html.includes('data-auction-chart-period="week"'), html);
   assert.ok(html.includes("Средняя цена за штуку"), html);
 });
