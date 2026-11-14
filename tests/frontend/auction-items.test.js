@@ -188,7 +188,7 @@ test("auction chart positions points by elapsed time and shows five evenly space
     { observed_at: "2026-11-14T10:00:00Z", value: 10 },
   ], "value", "Цена", "");
 
-  const markers = [...html.matchAll(/data-chart-index="(\\d+)" data-chart-x="([^"]+)"/g)];
+  const markers = [...html.matchAll(/data-chart-index="([0-9]+)" data-chart-x="([^"]+)"/g)];
   assert.equal(markers.length, 3, html);
   assert.deepEqual(markers.map(match => Number(match[1])), [0, 1, 2]);
   const x = markers.map(match => Number(match[2]));
@@ -211,7 +211,7 @@ test("auction chart keeps duplicate timestamps at the same horizontal coordinate
     { observed_at: "2026-11-14T10:00:00Z", value: 12 },
     { observed_at: "2026-11-14T10:00:00Z", value: 18 },
   ], "value", "Цена", "");
-  const markers = [...html.matchAll(/data-chart-index="(\\d+)" data-chart-x="([^"]+)"/g)];
+  const markers = [...html.matchAll(/data-chart-index="([0-9]+)" data-chart-x="([^"]+)"/g)];
   assert.equal(markers.length, 2);
   assert.equal(Number(markers[0][2]), Number(markers[1][2]));
   assert.equal((html.match(/data-chart-time-tick="1"/g) || []).length, 5);

@@ -272,7 +272,7 @@ function auctionLineChart(points, key, title, suffix) {
     timeTicks += '<g class="auction-chart-time-tick" data-chart-time-tick="1" data-chart-time="' +
       new Date(timestamp).toISOString() + '" data-chart-x="' + tickX.toFixed(1) + '">' +
       '<line x1="' + tickX.toFixed(1) + '" y1="' + baselineY + '" x2="' + tickX.toFixed(1) +
-      '" y2="' + (baselineY + 5) + '" class="auction-chart-gridline"/>' +
+      '" y2="' + (baselineY + 5) + '" class="auction-chart-tick"/>' +
       '<text x="' + tickX.toFixed(1) + '" y="' + (height - 12) + '" text-anchor="' + anchor +
       '" class="auction-chart-axis">' + escapeHtml(label) + '</text></g>';
   }
@@ -282,7 +282,7 @@ function auctionLineChart(points, key, title, suffix) {
   series.forEach((point, index) => {
     if (index % markerEvery !== 0 && index !== series.length - 1) return;
     markers += '<circle cx="' + x(point) + '" cy="' + y(point.value) + '" r="4" class="auction-chart-dot" ' +
-      'data-auction-chart-point="1" data-chart-index="' + index + '" data-chart-x="' + x(point).toFixed(3) + '" data-chart-at="' + escapeHtml(point.at) + '" ' +
+      'data-auction-chart-point="1" data-chart-index="' + index + '" data-chart-at="' + escapeHtml(point.at) + '" ' +
       'data-chart-label="' + escapeHtml(title) + '" data-chart-value="' + escapeHtml(point.value) + '" ' +
       'data-chart-suffix="' + escapeHtml(suffix) + '" tabindex="0" role="button" aria-label="' +
       escapeHtml(title + ": " + dateText(point.at) + ", " + numberText(point.value) + suffix) + '">' +
