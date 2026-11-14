@@ -1381,6 +1381,11 @@ class AuctionModule(BaseModule):
                 "min_price": round(float(row["min_price"]), 2) if row["min_price"] is not None else None,
                 "max_price": round(float(row["max_price"]), 2) if row["max_price"] is not None else None,
             })
+        enhancement_prices = distribution
+        distribution = [
+            {"enhancement": row["enhancement"], "lot_count": row["lot_count"]}
+            for row in enhancement_prices
+        ]
         has_enhancement = (
             selected_enhancement is not None and selected_enhancement > 0
             if enhancement_selected else any(
@@ -1478,6 +1483,7 @@ class AuctionModule(BaseModule):
             "item": item,
             "current": current,
             "enhancement_distribution": distribution,
+            "enhancement_prices": enhancement_prices,
             "has_enhancement": has_enhancement,
             "enhancement_selected": enhancement_selected,
             "selected_enhancement": selected_enhancement,

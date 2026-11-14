@@ -337,12 +337,13 @@ function renderAuctionItemProfile(profile, chartPeriod = "all") {
   const item = profile.item || {};
   const current = profile.current || {};
   const distribution = profile.enhancement_distribution || [];
+  const enhancementPrices = profile.enhancement_prices || distribution;
   const history = profile.history || [];
   const hasEnhancement = Boolean(profile.has_enhancement);
 
   let enhancementHtml = "";
-  if (distribution.length) {
-    enhancementHtml = distribution.map(row => {
+  if (enhancementPrices.length) {
+    enhancementHtml = enhancementPrices.map(row => {
       const label = row.enhancement == null ? "Заточка не указана" :
         row.enhancement === 0 ? "Без заточки (+0)" : "+" + row.enhancement;
       const prices = row.average_price == null
@@ -379,7 +380,7 @@ function renderAuctionItemProfile(profile, chartPeriod = "all") {
   html += metric("Точек истории", numberText(profile.history_point_count ?? history.length));
   html += '</div>';
 
-  if (hasEnhancement || distribution.length) {
+  if (hasEnhancement || enhancementPrices.length) {
     html += '<div class="auction-enhancements"><div class="section-heading"><span class="section-icon">✦</span><div><h3>Лоты по уровню заточки</h3><p>Количество и текущие цены активных объявлений</p></div></div>';
     html += '<div class="auction-enhancement-grid">' + enhancementHtml + '</div></div>';
   }

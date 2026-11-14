@@ -166,7 +166,8 @@ test("selected item profile shows per-enhancement current price detail", () => {
     available: true,
     item: { item_id: "sword", name: "Меч" },
     current: { lot_count: 2, total_quantity: 3, average_price: 50, gross_asking_value: 150, priced_lots: 2 },
-    enhancement_distribution: [
+    enhancement_distribution: [{ enhancement: 0, lot_count: 2 }],
+    enhancement_prices: [
       { enhancement: 0, lot_count: 2, total_quantity: 3, average_price: 50, min_price: 40, max_price: 60 },
     ],
     has_enhancement: false,
