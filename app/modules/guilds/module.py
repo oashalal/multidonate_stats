@@ -457,6 +457,37 @@ class GuildsModule(BaseModule):
         if players:
             await self.ctx.core_db.add_players(players, self.module_id, record_activity=False)
 
+    def ranking_memberships(self) -> list[dict[str, Any]]:
+        """Return listed guilds with their last-known active public member logins."""
+        rows = self.db.db.execute(
+            """
+            SELECT g.guild_id,g.name,g.tag,g.level,g.xp,m.login
+            FROM guilds AS g
+            LEFT JOIN guild_memberships AS m
+              ON m.guild_id=g.guild_id AND m.active=1
+            WHERE g.is_listed=1
+            ORDER BY g.name COLLATE NOCASE,g.guild_id,m.login COLLATE NOCASE
+            """
+        ).fetchall()
+        grouped: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            guild_id = str(row["guild_id"])
+            guild = grouped.get(guild_id)
+            if guild is None:
+                guild = {
+                    "guild_id": guild_id,
+                    "name": row["name"],
+                    "tag": row["tag"],
+                    "guild_level": row["level"],
+                    "guild_xp": row["xp"],
+                    "members": [],
+                }
+                grouped[guild_id] = guild
+            login = row["login"]
+            if isinstance(login, str) and login:
+                guild["members"].append(login.casefold())
+        return list(grouped.values())
+
     async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
         limit = max(1, min(int(limit), 200))
         db = self.db.db
