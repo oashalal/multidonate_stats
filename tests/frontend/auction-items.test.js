@@ -96,7 +96,8 @@ test("market analytics render summary, period controls, charts and accessible ho
   assert.ok(html.includes("Аналитика рынка"), html);
   assert.ok(html.includes('data-auction-market-period="hour"'), html);
   assert.ok(html.includes("Медианная цена за штуку"), html);
-  assert.ok(html.includes('data-auction-chart-point="1"'), html);
+  assert.ok(html.includes('data-auction-chart-hit-area tabindex="0" role="slider"'), html);
+  assert.ok(!html.includes("auction-chart-dot"), html);
   assert.ok(html.includes("Предметы с наибольшей суммой витрины"), html);
   assert.ok(html.includes('data-auction-item="sword"'), html);
 });
