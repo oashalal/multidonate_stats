@@ -66,7 +66,7 @@ test("auction item charts offer a last-hour period", () => {
   }, "hour", "average_price", "new_lots");
   assert.ok(html.includes('data-auction-chart-period="hour"'), html);
   assert.ok(html.includes("1 час"), html);
-  assert.ok(html.includes('value="new_lots" selected'), html);
+  assert.ok(html.includes('data-auction-chart-data-mode="new_lots" aria-pressed="true"'), html);
 });
 
 
@@ -235,9 +235,9 @@ test("auction item history uses one large chart with a selectable metric", () =>
   assert.equal((html.match(/class="auction-line-chart"/g) || []).length, 1, html);
   assert.equal((html.match(/class="auction-chart-single"/g) || []).length, 1, html);
   assert.ok(html.includes('data-auction-chart-metric'), html);
-  assert.ok(html.includes('value="average_price" selected'), html);
-  assert.ok(html.includes('value="active_lots"'), html);
-  assert.ok(html.includes('value="total_quantity"'), html);
+  assert.ok(html.includes('data-auction-chart-metric="average_price" aria-pressed="true"'), html);
+  assert.ok(html.includes('data-auction-chart-metric="active_lots"'), html);
+  assert.ok(html.includes('data-auction-chart-metric="total_quantity"'), html);
   assert.ok(html.includes("Средняя цена за штуку"), html);
   assert.ok(html.includes('data-auction-chart-period="week"'), html);
 });
@@ -255,7 +255,7 @@ test("auction item history metric selection changes the graph's data series", ()
   const lotsHtml = renderer.renderProfile(profile, "all", "active_lots");
   assert.equal((lotsHtml.match(/class="auction-line-chart"/g) || []).length, 1, lotsHtml);
   assert.ok(lotsHtml.includes("<h4>Активные лоты</h4>"), lotsHtml);
-  assert.ok(lotsHtml.includes('value="active_lots" selected'), lotsHtml);
+  assert.ok(lotsHtml.includes('data-auction-chart-metric="active_lots" aria-pressed="true"'), lotsHtml);
 });
 
 
@@ -278,14 +278,14 @@ test("auction item history can switch between new listings and overall market st
   };
 
   const overall = renderer.renderProfile(profile, "all", "active_lots", "overall");
-  assert.ok(overall.includes('value="overall" selected'), overall);
+  assert.ok(overall.includes('data-auction-chart-data-mode="overall" aria-pressed="true"'), overall);
   assert.ok(overall.includes("Общая динамика всех активных объявлений"), overall);
   assert.ok(overall.includes("<h4>Активные лоты</h4>"), overall);
   assert.ok(overall.includes('data-auction-chart-period="all"'), overall);
   assert.ok(overall.includes('data-auction-chart-period="week"'), overall);
 
   const newLots = renderer.renderProfile(profile, "week", "active_lots", "new_lots");
-  assert.ok(newLots.includes('value="new_lots" selected'), newLots);
+  assert.ok(newLots.includes('data-auction-chart-data-mode="new_lots" aria-pressed="true"'), newLots);
   assert.ok(newLots.includes("Количество новых активных лотов"), newLots);
   assert.ok(newLots.includes("впервые замеченные внутри скользящего окна"), newLots);
   assert.ok(!newLots.includes('data-auction-chart-period="all"'), newLots);
@@ -304,7 +304,30 @@ test("new-lot mode falls back to the longest available cohort when period is all
     },
   }, "all", "average_price", "new_lots");
 
-  assert.ok(html.includes('value="new_lots" selected'), html);
+  assert.ok(html.includes('data-auction-chart-data-mode="new_lots" aria-pressed="true"'), html);
   assert.ok(html.includes('data-auction-chart-period="week"'), html);
   assert.ok(html.includes("Средняя цена за штуку"), html);
+});
+
+
+test("auction chart data and metric choices stay visible as segmented buttons", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.renderProfile({
+    available: true,
+    item: { item_id: "sword", name: "Меч" },
+    current: {},
+    history: [
+      { observed_at: "2026-11-14T10:00:00Z", average_price: 30, active_lots: 3, total_quantity: 7 },
+    ],
+  });
+
+  assert.ok(html.includes('role="group" aria-label="Тип данных истории аукциона"'), html);
+  assert.ok(html.includes('data-auction-chart-data-mode="overall"'), html);
+  assert.ok(html.includes('data-auction-chart-data-mode="new_lots"'), html);
+  assert.ok(html.includes('role="group" aria-label="Показатель истории аукциона"'), html);
+  assert.ok(html.includes('data-auction-chart-metric="average_price"'), html);
+  assert.ok(html.includes('data-auction-chart-metric="active_lots"'), html);
+  assert.ok(html.includes('data-auction-chart-metric="total_quantity"'), html);
+  assert.ok(!html.includes('<select data-auction-chart-data-mode'), html);
+  assert.ok(!html.includes('<select data-auction-chart-metric'), html);
 });

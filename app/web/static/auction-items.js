@@ -350,16 +350,23 @@ function renderAuctionCharts(profile, period = "all", metricKey = "average_price
       : "Общая динамика всех активных объявлений на момент каждого исторического среза.") +
     '</p></div></div>';
   html += '<div class="auction-history-chart-controls">';
-  html += '<label class="auction-history-chart-mode"><span>Данные</span><select data-auction-chart-data-mode aria-label="Тип данных истории аукциона">' +
-    '<option value="new_lots"' + (mode === "new_lots" ? " selected" : "") + '>Новые лоты</option>' +
-    '<option value="overall"' + (mode === "overall" ? " selected" : "") + '>Общая статистика</option>' +
-    '</select></label>';
-  html += '<label class="auction-history-chart-metric"><span>Показатель</span><select data-auction-chart-metric aria-label="Показатель истории аукциона">';
-  html += metrics.map(row =>
-    '<option value="' + row[0] + '"' + (selectedMetric[0] === row[0] ? ' selected' : '') + '>' +
-    escapeHtml(row[1]) + '</option>'
+  html += '<div class="auction-history-chart-choice"><span>Данные</span><div class="auction-history-chart-options" role="group" aria-label="Тип данных истории аукциона">';
+  html += [
+    ["new_lots", "Новые лоты"],
+    ["overall", "Общая статистика"],
+  ].map(([key, label]) =>
+    '<button type="button" class="auction-history-chart-option' + (mode === key ? ' is-active' : '') +
+    '" data-auction-chart-data-mode="' + key + '" aria-pressed="' + (mode === key ? 'true' : 'false') + '">' +
+    label + '</button>'
   ).join("");
-  html += '</select></label>';
+  html += '</div></div>';
+  html += '<div class="auction-history-chart-choice"><span>Показатель</span><div class="auction-history-chart-options" role="group" aria-label="Показатель истории аукциона">';
+  html += metrics.map(row =>
+    '<button type="button" class="auction-history-chart-option' + (selectedMetric[0] === row[0] ? ' is-active' : '') +
+    '" data-auction-chart-metric="' + row[0] + '" aria-pressed="' + (selectedMetric[0] === row[0] ? 'true' : 'false') + '">' +
+    escapeHtml(row[1]) + '</button>'
+  ).join("");
+  html += '</div></div>';
   html += '<div class="auction-chart-periods" role="group" aria-label="Период истории аукциона">';
   html += periods.map(([key, label]) =>
     '<button type="button" class="auction-chart-period' + (selectedPeriod === key ? ' is-active' : '') +
@@ -598,6 +605,41 @@ function bindAuctionItemControls(root) {
         return;
       }
 
+      const dataModeButton = event.target.closest("[data-auction-chart-data-mode]");
+      if (dataModeButton && root.contains(dataModeButton)) {
+        const target = $("#auction-item-profile", root);
+        if (target && target.__auctionProfile) {
+          const mode = dataModeButton.dataset.auctionChartDataMode === "new_lots" ? "new_lots" : "overall";
+          const period = mode === "new_lots" && (target.dataset.auctionChartPeriod || "all") === "all"
+            ? "week" : (target.dataset.auctionChartPeriod || "all");
+          target.dataset.auctionChartDataMode = mode;
+          target.dataset.auctionChartPeriod = period;
+          target.innerHTML = renderAuctionItemProfile(
+            target.__auctionProfile,
+            period,
+            target.dataset.auctionChartMetric || "average_price",
+            mode
+          );
+        }
+        return;
+      }
+
+      const itemMetricButton = event.target.closest("[data-auction-chart-metric]");
+      if (itemMetricButton && root.contains(itemMetricButton)) {
+        const target = $("#auction-item-profile", root);
+        if (target && target.__auctionProfile) {
+          const metric = itemMetricButton.dataset.auctionChartMetric || "average_price";
+          target.dataset.auctionChartMetric = metric;
+          target.innerHTML = renderAuctionItemProfile(
+            target.__auctionProfile,
+            target.dataset.auctionChartPeriod || "all",
+            metric,
+            target.dataset.auctionChartDataMode || "overall"
+          );
+        }
+        return;
+      }
+
       const periodButton = event.target.closest("[data-auction-chart-period]");
       if (periodButton && root.contains(periodButton)) {
         const period = periodButton.dataset.auctionChartPeriod;
@@ -641,40 +683,6 @@ function bindAuctionItemControls(root) {
       if (point && root.contains(point)) showAuctionChartPoint(point);
     });
     root.addEventListener("change", event => {
-      const dataModeSelect = event.target.closest("[data-auction-chart-data-mode]");
-      if (dataModeSelect && root.contains(dataModeSelect)) {
-        const target = $("#auction-item-profile", root);
-        if (target && target.__auctionProfile) {
-          const mode = dataModeSelect.value === "new_lots" ? "new_lots" : "overall";
-          const period = mode === "new_lots" && (target.dataset.auctionChartPeriod || "all") === "all"
-            ? "week" : (target.dataset.auctionChartPeriod || "all");
-          target.dataset.auctionChartDataMode = mode;
-          target.dataset.auctionChartPeriod = period;
-          target.innerHTML = renderAuctionItemProfile(
-            target.__auctionProfile,
-            period,
-            target.dataset.auctionChartMetric || "average_price",
-            mode
-          );
-        }
-        return;
-      }
-
-      const itemMetricSelect = event.target.closest("[data-auction-chart-metric]");
-      if (itemMetricSelect && root.contains(itemMetricSelect)) {
-        const target = $("#auction-item-profile", root);
-        if (target && target.__auctionProfile) {
-          target.dataset.auctionChartMetric = itemMetricSelect.value;
-          target.innerHTML = renderAuctionItemProfile(
-            target.__auctionProfile,
-            target.dataset.auctionChartPeriod || "all",
-            target.dataset.auctionChartMetric,
-            target.dataset.auctionChartDataMode || "overall"
-          );
-        }
-        return;
-      }
-
       const metricSelect = event.target.closest("[data-auction-market-metric]");
       if (metricSelect && root.contains(metricSelect)) {
         root.__auctionMarketMetric = metricSelect.value;
