@@ -255,3 +255,54 @@ test("auction item history metric selection changes the graph's data series", ()
   assert.ok(lotsHtml.includes("<h4>Количество новых активных лотов</h4>"), lotsHtml);
   assert.ok(lotsHtml.includes('value="active_lots" selected'), lotsHtml);
 });
+
+
+test("auction item history can switch between new listings and overall market statistics", () => {
+  const renderer = loadAuctionRenderer();
+  const profile = {
+    available: true,
+    item: { item_id: "sword", name: "Меч" },
+    current: {},
+    history: [
+      { observed_at: "2026-11-14T10:00:00Z", average_price: 35, active_lots: 14, total_quantity: 28 },
+      { observed_at: "2026-11-14T10:02:00Z", average_price: 42, active_lots: 18, total_quantity: 37 },
+    ],
+    cohort_history: {
+      week: [
+        { observed_at: "2026-11-14T10:00:00Z", average_price: 20, active_lots: 2, total_quantity: 4 },
+        { observed_at: "2026-11-14T10:02:00Z", average_price: 22, active_lots: 3, total_quantity: 5 },
+      ],
+    },
+  };
+
+  const overall = renderer.renderProfile(profile, "all", "active_lots", "overall");
+  assert.ok(overall.includes('value="overall" selected'), overall);
+  assert.ok(overall.includes("Общая динамика всех активных объявлений"), overall);
+  assert.ok(overall.includes("<h4>Активные лоты</h4>"), overall);
+  assert.ok(overall.includes('data-auction-chart-period="all"'), overall);
+  assert.ok(overall.includes('data-auction-chart-period="week"'), overall);
+
+  const newLots = renderer.renderProfile(profile, "week", "active_lots", "new_lots");
+  assert.ok(newLots.includes('value="new_lots" selected'), newLots);
+  assert.ok(newLots.includes("Количество новых активных лотов"), newLots);
+  assert.ok(newLots.includes("впервые замеченные внутри скользящего окна"), newLots);
+  assert.ok(!newLots.includes('data-auction-chart-period="all"'), newLots);
+  assert.ok(newLots.includes('data-auction-chart-period="week"'), newLots);
+});
+
+test("new-lot mode falls back to the longest available cohort when period is all", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.renderProfile({
+    available: true,
+    item: { item_id: "sword", name: "Меч" },
+    current: {},
+    history: [],
+    cohort_history: {
+      week: [{ observed_at: "2026-11-14T10:00:00Z", average_price: 20, active_lots: 2, total_quantity: 4 }],
+    },
+  }, "all", "average_price", "new_lots");
+
+  assert.ok(html.includes('value="new_lots" selected'), html);
+  assert.ok(html.includes('data-auction-chart-period="week"'), html);
+  assert.ok(html.includes("Средняя цена за штуку"), html);
+});
