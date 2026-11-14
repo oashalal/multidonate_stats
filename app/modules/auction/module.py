@@ -128,6 +128,24 @@ class AuctionModule(BaseModule):
             );
             CREATE INDEX IF NOT EXISTS idx_auction_enh_samples_item_level_time
                 ON auction_item_enhancement_samples(item_id, enhancement_key, id);
+            CREATE TABLE IF NOT EXISTS auction_item_listing_cohort_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id TEXT NOT NULL,
+                window_key TEXT NOT NULL,
+                enhancement_key TEXT NOT NULL,
+                sample_hash TEXT NOT NULL,
+                active_lots INTEGER NOT NULL,
+                total_quantity INTEGER NOT NULL,
+                priced_lots INTEGER NOT NULL,
+                average_price REAL,
+                min_price REAL,
+                max_price REAL,
+                observed_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                seen_count INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX IF NOT EXISTS idx_auction_listing_cohort_history
+                ON auction_item_listing_cohort_samples(item_id,window_key,enhancement_key,id);
             CREATE TABLE IF NOT EXISTS auction_market_samples (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 sample_hash TEXT NOT NULL,
@@ -401,6 +419,7 @@ class AuctionModule(BaseModule):
             await self.ctx.core_db.add_players(sellers, self.module_id)
             self._record_item_samples(affected_item_ids, now)
             self._record_item_enhancement_samples(affected_item_ids, now)
+            self._record_item_listing_cohort_samples(now)
             self._record_market_sample(now)
 
         # hist points are positional arrays. The site's auction.js reads r[0] as the
@@ -805,6 +824,146 @@ class AuctionModule(BaseModule):
             "history_truncated": total_points > len(history),
         }
 
+
+    def _record_item_listing_cohort_samples(self, observed_at: str) -> None:
+        """Track item prices/counts using only lots newly listed within rolling windows."""
+        db = self.db.db
+        try:
+            moment = datetime.fromisoformat(observed_at)
+        except (TypeError, ValueError):
+            return
+
+        windows = {
+            "hour": timedelta(hours=1),
+            "day": timedelta(days=1),
+            "week": timedelta(days=7),
+        }
+        for window_key, duration in windows.items():
+            cutoff = (moment - duration).isoformat(timespec="milliseconds")
+            rows = db.execute(
+                """SELECT item_id,enhancement_key,COUNT(*) AS active_lots,
+                          COALESCE(SUM(COALESCE(NULLIF(quantity,0),1)),0) AS total_quantity,
+                          SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                   THEN 1 ELSE 0 END) AS priced_lots,
+                          SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                   THEN CAST(price AS REAL) ELSE 0 END)
+                            / NULLIF(SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                              THEN COALESCE(NULLIF(quantity,0),1) ELSE 0 END),0)
+                            AS average_price,
+                          MIN(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                   THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS min_price,
+                          MAX(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                   THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS max_price
+                   FROM (
+                       SELECT item_id,'all' AS enhancement_key,quantity,price,first_seen_at
+                       FROM auction_lots_current
+                       WHERE active=1 AND item_id IS NOT NULL AND first_seen_at>=?
+                       UNION ALL
+                       SELECT item_id,
+                              COALESCE(CAST(enhancement AS TEXT),'unknown') AS enhancement_key,
+                              quantity,price,first_seen_at
+                       FROM auction_lots_current
+                       WHERE active=1 AND item_id IS NOT NULL AND first_seen_at>=?
+                   )
+                   GROUP BY item_id,enhancement_key""",
+                (cutoff, cutoff),
+            ).fetchall()
+            current: dict[tuple[str, str], dict[str, Any]] = {}
+            for row in rows:
+                key = (str(row["item_id"]), str(row["enhancement_key"]))
+                metrics = {
+                    "active_lots": int(row["active_lots"] or 0),
+                    "total_quantity": int(row["total_quantity"] or 0),
+                    "priced_lots": int(row["priced_lots"] or 0),
+                    "average_price": (
+                        round(float(row["average_price"]), 2)
+                        if row["average_price"] is not None else None
+                    ),
+                    "min_price": (
+                        round(float(row["min_price"]), 2)
+                        if row["min_price"] is not None else None
+                    ),
+                    "max_price": (
+                        round(float(row["max_price"]), 2)
+                        if row["max_price"] is not None else None
+                    ),
+                }
+                current[key] = metrics
+
+            latest_rows = db.execute(
+                """SELECT item_id,enhancement_key,sample_hash,observed_at
+                   FROM (
+                       SELECT item_id,enhancement_key,sample_hash,observed_at,
+                              ROW_NUMBER() OVER (
+                                  PARTITION BY item_id,enhancement_key
+                                  ORDER BY id DESC
+                              ) AS latest_rank
+                       FROM auction_item_listing_cohort_samples
+                       WHERE window_key=?
+                   )
+                   WHERE latest_rank=1""",
+                (window_key,),
+            ).fetchall()
+            previous = {
+                (str(row["item_id"]), str(row["enhancement_key"])): row
+                for row in latest_rows
+            }
+
+            inserts: list[tuple[Any, ...]] = []
+            updates: list[tuple[Any, ...]] = []
+            for key in current.keys() | previous.keys():
+                metrics = current.get(key, {
+                    "active_lots": 0,
+                    "total_quantity": 0,
+                    "priced_lots": 0,
+                    "average_price": None,
+                    "min_price": None,
+                    "max_price": None,
+                })
+                digest = payload_hash(metrics)
+                old = previous.get(key)
+                if old and old["sample_hash"] == digest:
+                    try:
+                        elapsed = (
+                            moment - datetime.fromisoformat(old["observed_at"])
+                        ).total_seconds()
+                    except (TypeError, ValueError, OverflowError):
+                        elapsed = 300
+                    if 0 <= elapsed < 300:
+                        updates.append((observed_at, old["item_id"], window_key,
+                                        old["enhancement_key"], old["sample_hash"]))
+                        continue
+
+                inserts.append((
+                    key[0], window_key, key[1], digest,
+                    metrics["active_lots"], metrics["total_quantity"], metrics["priced_lots"],
+                    metrics["average_price"], metrics["min_price"], metrics["max_price"],
+                    observed_at, observed_at,
+                ))
+
+            if updates:
+                db.executemany(
+                    """UPDATE auction_item_listing_cohort_samples
+                       SET last_seen_at=?,seen_count=seen_count+1
+                       WHERE item_id=? AND window_key=? AND enhancement_key=? AND sample_hash=?
+                         AND id=(SELECT MAX(id) FROM auction_item_listing_cohort_samples
+                                 WHERE item_id=? AND window_key=? AND enhancement_key=?
+                                   AND sample_hash=?)""",
+                    [
+                        (seen_at, item_id, window, enhancement, digest,
+                         item_id, window, enhancement, digest)
+                        for seen_at, item_id, window, enhancement, digest in updates
+                    ],
+                )
+            if inserts:
+                db.executemany(
+                    """INSERT INTO auction_item_listing_cohort_samples
+                       (item_id,window_key,enhancement_key,sample_hash,active_lots,total_quantity,
+                        priced_lots,average_price,min_price,max_price,observed_at,last_seen_at)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    inserts,
+                )
+
     def _lots_wipe_pending(self, db: Any) -> bool:
         """True when an empty lot list should be ignored once (active lots exist)."""
         has_active = db.execute(
@@ -1176,7 +1335,11 @@ class AuctionModule(BaseModule):
                                 MIN(CASE WHEN price IS NOT NULL
                                          THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS min_price,
                                 MAX(CASE WHEN price IS NOT NULL
-                                         THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS max_price
+                                         THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS max_price,
+                                SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                         THEN CAST(price AS REAL) ELSE 0 END) AS gross_asking_value,
+                                SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                         THEN 1 ELSE 0 END) AS priced_lots
                          FROM auction_lots_current WHERE item_id=? AND active=1"""
         current_params: list[Any] = [normalized_id]
         if enhancement_selected:
@@ -1184,24 +1347,44 @@ class AuctionModule(BaseModule):
             current_params.append(selected_enhancement)
         current_row = db.execute(current_sql, current_params).fetchone()
 
+        distribution_sql = """SELECT enhancement,COUNT(*) AS lot_count,
+                                      COALESCE(SUM(COALESCE(NULLIF(quantity,0),1)),0) AS total_quantity,
+                                      SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                               THEN CAST(price AS REAL) ELSE 0 END) AS gross_asking_value,
+                                      SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                               THEN COALESCE(NULLIF(quantity,0),1) ELSE 0 END) AS priced_quantity,
+                                      SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                               THEN 1 ELSE 0 END) AS priced_lots,
+                                      MIN(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                               THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS min_price,
+                                      MAX(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                               THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS max_price
+                               FROM auction_lots_current
+                               WHERE item_id=? AND active=1"""
+        distribution_params: list[Any] = [normalized_id]
         if enhancement_selected:
-            enhancement_rows = db.execute(
-                """SELECT enhancement,COUNT(*) AS lot_count
-                   FROM auction_lots_current WHERE item_id=? AND active=1 AND enhancement IS ?
-                   GROUP BY enhancement ORDER BY enhancement IS NULL,enhancement""",
-                (normalized_id, selected_enhancement),
-            ).fetchall()
-        else:
-            enhancement_rows = db.execute(
-                """SELECT enhancement,COUNT(*) AS lot_count
-                   FROM auction_lots_current WHERE item_id=? AND active=1
-                   GROUP BY enhancement ORDER BY enhancement IS NULL,enhancement""",
-                (normalized_id,),
-            ).fetchall()
+            distribution_sql += " AND enhancement IS ?"
+            distribution_params.append(selected_enhancement)
+        distribution_sql += " GROUP BY enhancement ORDER BY enhancement IS NULL,enhancement"
+        enhancement_rows = db.execute(distribution_sql, distribution_params).fetchall()
+        distribution = []
+        for row in enhancement_rows:
+            priced_quantity = int(row["priced_quantity"] or 0)
+            gross_value = float(row["gross_asking_value"] or 0)
+            distribution.append({
+                "enhancement": int(row["enhancement"]) if row["enhancement"] is not None else None,
+                "lot_count": int(row["lot_count"]),
+                "total_quantity": int(row["total_quantity"] or 0),
+                "priced_lots": int(row["priced_lots"] or 0),
+                "gross_asking_value": round(gross_value, 2),
+                "average_price": round(gross_value / priced_quantity, 2) if priced_quantity else None,
+                "min_price": round(float(row["min_price"]), 2) if row["min_price"] is not None else None,
+                "max_price": round(float(row["max_price"]), 2) if row["max_price"] is not None else None,
+            })
+        enhancement_prices = distribution
         distribution = [
-            {"enhancement": int(row["enhancement"]) if row["enhancement"] is not None else None,
-             "lot_count": int(row["lot_count"])}
-            for row in enhancement_rows
+            {"enhancement": row["enhancement"], "lot_count": row["lot_count"]}
+            for row in enhancement_prices
         ]
         has_enhancement = (
             selected_enhancement is not None and selected_enhancement > 0
@@ -1265,9 +1448,34 @@ class AuctionModule(BaseModule):
                     has_enhancement = True
                     break
 
+        cohort_group_key = (
+            "unknown" if selected_enhancement is None
+            else str(selected_enhancement)
+        ) if enhancement_selected else "all"
+        cohort_history: dict[str, list[dict[str, Any]]] = {}
+        cohort_history_point_counts: dict[str, int] = {}
+        for window_key in ("hour", "day", "week"):
+            cohort_filter = "item_id=? AND window_key=? AND enhancement_key=?"
+            cohort_params = (normalized_id, window_key, cohort_group_key)
+            cohort_history_point_counts[window_key] = int(db.execute(
+                f"SELECT COUNT(*) FROM auction_item_listing_cohort_samples WHERE {cohort_filter}",
+                cohort_params,
+            ).fetchone()[0])
+            cohort_rows = db.execute(
+                """SELECT active_lots,total_quantity,priced_lots,average_price,min_price,max_price,
+                          observed_at,last_seen_at,seen_count
+                   FROM auction_item_listing_cohort_samples
+                   WHERE item_id=? AND window_key=? AND enhancement_key=?
+                   ORDER BY id DESC LIMIT ?""",
+                (normalized_id, window_key, cohort_group_key, safe_history_limit),
+            ).fetchall()
+            cohort_history[window_key] = [dict(row) for row in reversed(cohort_rows)]
+
         current = dict(current_row)
         current["lot_count"] = int(current["lot_count"] or 0)
         current["total_quantity"] = int(current["total_quantity"] or 0)
+        current["priced_lots"] = int(current.get("priced_lots") or 0)
+        current["gross_asking_value"] = round(float(current.get("gross_asking_value") or 0), 2)
         if current["average_price"] is not None:
             current["average_price"] = round(float(current["average_price"]), 2)
         return {
@@ -1275,11 +1483,14 @@ class AuctionModule(BaseModule):
             "item": item,
             "current": current,
             "enhancement_distribution": distribution,
+            "enhancement_prices": enhancement_prices,
             "has_enhancement": has_enhancement,
             "enhancement_selected": enhancement_selected,
             "selected_enhancement": selected_enhancement,
             "history": history,
             "history_point_count": history_point_count,
+            "cohort_history": cohort_history,
+            "cohort_history_point_counts": cohort_history_point_counts,
         }
 
     @staticmethod
