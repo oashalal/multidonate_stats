@@ -9,14 +9,14 @@ const state = {
 
 const MODULE_LABELS = {
   auction: "Аукцион", city: "Город", mine: "Шахта", quest: "Поход", chat: "Чаты",
-  arena: "Арена", crafts: "Ремёсла",
+  guilds: "Гильдии", arena: "Арена", crafts: "Ремёсла",
 };
 const SOURCE_LABELS = {
   auction: "Аукцион", city: "Город", mine: "Шахта", quest: "Поход", chat: "Чаты",
-  arena: "Арена", crafts: "Ремёсла",
+  guilds: "Гильдии", arena: "Арена", crafts: "Ремёсла",
 };
-const MODULE_ORDER = ["auction", "mine", "city", "quest", "chat", "arena", "crafts"];
-const ICONS = { auction: "⚖", mine: "⛏", city: "🏘", quest: "🧭", chat: "💬", arena: "🏟", crafts: "⚒" };
+const MODULE_ORDER = ["auction", "mine", "city", "quest", "chat", "guilds", "arena", "crafts"];
+const ICONS = { auction: "⚖", mine: "⛏", city: "🏘", quest: "🧭", chat: "💬", guilds: "🛡", arena: "🏟", crafts: "⚒" };
 const SECTION_LABELS = {
   top: "Основные товары", mid: "Дополнительные товары", case: "Снаряжение",
   shelf1: "Товары", shelf2: "Дополнительные товары", mats: "Материалы",
@@ -420,6 +420,48 @@ function renderChatProfile(section) {
   </section>`;
 }
 
+
+function renderGuildsProfile(section) {
+  if (!section?.available) return "";
+  const stats = section.stats || {};
+  const roleNames = {
+    leader: "Глава", lead: "Руководство", officer: "Руководство",
+    trusted: "Доверенное лицо", novice: "Новичок", member: "Участник",
+  };
+  const eventNames = {
+    first_seen: "Впервые замечен в составе",
+    role_changed: "Изменилась роль",
+    reappeared: "Повторно появился в составе",
+    missing_from_roster: "Не найден в полном составе",
+  };
+  const memberships = section.memberships || [];
+  const events = section.events || [];
+  return `<section class="profile-section">
+    <div class="section-heading"><span class="section-icon">🛡</span><div><h3>Гильдии</h3><p>Известное членство и изменения публичного состава</p></div></div>
+    <div class="mini-metrics">
+      ${metric("Гильдий замечено", numberText(stats.guilds_seen ?? 0))}
+      ${metric("Активных членств", numberText(stats.active_guilds ?? 0))}
+      ${metric("Смен ролей", numberText(stats.role_changes ?? 0))}
+      ${metric("Отсутствий в полном составе", numberText(stats.missing_from_roster ?? 0))}
+    </div>
+    ${table([
+      { label: "Гильдия", render: r => `<strong>${escapeHtml(r.guild_name || r.guild_id)}</strong>${r.guild_tag ? ` <span class="muted">[${escapeHtml(r.guild_tag)}]</span>` : ""}` },
+      { label: "Роль", render: r => escapeHtml(roleNames[r.role] || r.role) },
+      { label: "В гильдии с", render: r => r.joined_at_ms ? dateText(r.joined_at_ms) : "—" },
+      { label: "Статус", render: r => r.active ? "В составе" : "Не замечен в последнем полном составе" },
+      { label: "Последнее наблюдение", render: r => dateText(r.last_seen_at) },
+    ], memberships, "Публичный состав пока не обнаружил игрока.")}
+    <h4 class="group-title">История членства</h4>
+    ${table([
+      { label: "Гильдия", render: r => escapeHtml(r.guild_name || r.guild_id) },
+      { label: "Событие", render: r => escapeHtml(eventNames[r.event_type] || r.event_type) },
+      { label: "Роль", render: r => escapeHtml([r.old_role, r.new_role].filter(Boolean).map(x => roleNames[x] || x).join(" → ") || "—") },
+      { label: "Обнаружено", render: r => dateText(r.observed_at) },
+    ], events, "История изменений пока не накоплена.")}
+    <p class="muted">Даты наблюдений не равны точному времени вступления или выхода. Отсутствие фиксируется только при совпадении размера состава с заявленным числом участников.</p>
+  </section>`;
+}
+
 async function openPlayer(login) {
   state.selectedLogin = login;
   $("#players-list").querySelectorAll(".player-row").forEach(row => {
@@ -472,6 +514,7 @@ async function openPlayer(login) {
     const tabs = [{ id: "overview", label: "Обзор", content: overview }];
     if (moduleSections.auction?.available) tabs.push({ id: "auction", label: "Аукцион", content: renderAuctionProfile(moduleSections.auction, login) });
     if (moduleSections.mine?.available) tabs.push({ id: "mine", label: "Шахта", content: renderMineProfile(moduleSections.mine) });
+    if (moduleSections.guilds?.available) tabs.push({ id: "guilds", label: "Гильдии", content: renderGuildsProfile(moduleSections.guilds) });
     if (moduleSections.chat?.available) tabs.push({ id: "chat", label: "Чаты", content: renderChatProfile(moduleSections.chat) });
 
     panel.innerHTML = `
@@ -1063,6 +1106,83 @@ async function loadActivity() {
     container.innerHTML = empty("Не удалось загрузить активность", "Попробуйте обновить данные.");
   }
 }
+
+function renderGuilds(data) {
+  const counts = data.counts || {};
+  const guilds = Array.isArray(data.guilds) ? data.guilds : [];
+  const events = Array.isArray(data.member_events) ? data.member_events : [];
+  const board = data.war_board;
+  const guildRows = table([
+    { label: "Гильдия", render: r => `<strong>${escapeHtml(r.name)}</strong>${r.tag ? ` <span class="muted">[${escapeHtml(r.tag)}]</span>` : ""}` },
+    { label: "Уровень", render: r => numberText(r.level) },
+    { label: "Участники", render: r => `${numberText(r.member_count)} / ${numberText(r.member_limit)}` },
+    { label: "Опыт", render: r => numberText(r.xp) },
+    { label: "Вступление", render: r => r.is_open == null ? "—" : (r.is_open ? "Открытая" : "По заявке") },
+    { label: "Снимок состава", render: r => r.roster_complete == null ? "Нет данных" : (r.roster_complete ? "Полный" : "Неполный") },
+    { label: "Обновлена", render: r => shortDate(r.last_detail_at || r.last_seen_at) },
+  ], guilds, "Каталог гильдий пока пуст. Данные появятся после первого успешного опроса.");
+  const contractRows = board?.contracts || [];
+  const contracts = table([
+    { label: "Контракт", render: r => `<strong>${escapeHtml(r.title || r.kind)}</strong>${r.name ? `<br><span class="muted">${escapeHtml(r.name)}</span>` : ""}` },
+    { label: "Тип", render: r => escapeHtml(({ hunt: "Охота", caravan: "Караван", fort: "Форт", rival: "Соперник" })[r.kind] || r.kind) },
+    { label: "Место", render: r => escapeHtml(r.place || "—") },
+    { label: "Соперник", render: r => escapeHtml(r.enemy === "guild" ? "Гильдия" : r.enemy === "npc" ? "Отряд NPC" : (r.enemy || "—")) },
+    { label: "Время боя", render: r => dateText(r.battle_at_ms) },
+    { label: "Взяли гильдий", render: r => numberText(r.taken) },
+    { label: "Награда за победу", render: r => `Опыт: ${numberText(r.win_xp)} · бронза: ${numberText(r.win_coins)} · опыт гильдии: ${numberText(r.win_gxp)}` },
+    { label: "Награда за поражение", render: r => `Опыт: ${numberText(r.lose_xp)} · бронза: ${numberText(r.lose_coins)}` },
+  ], contractRows, "Общая доска контрактов пока недоступна.");
+  const eventLabels = {
+    first_seen: "Впервые замечен в составе",
+    role_changed: "Изменилась роль",
+    reappeared: "Повторно появился в составе",
+    missing_from_roster: "Не найден в полном составе",
+  };
+  const memberEvents = table([
+    { label: "Игрок", render: r => `<button class="text-link" data-player="${escapeHtml(r.login)}">${escapeHtml(r.login)}</button>` },
+    { label: "Гильдия", render: r => escapeHtml(guilds.find(g => g.guild_id === r.guild_id)?.name || r.guild_id) },
+    { label: "Событие", render: r => escapeHtml(eventLabels[r.event_type] || r.event_type) },
+    { label: "Роль", render: r => escapeHtml([r.old_role, r.new_role].filter(Boolean).join(" → ") || "—") },
+    { label: "Наблюдалось", render: r => dateText(r.observed_at) },
+  ], events, "История состава появится после следующих снимков.");
+  const boardHead = board ? `
+    <div class="mini-metrics">
+      ${metric("Ближайшее сражение", dateText(board.battle_at_ms))}
+      ${metric("Запись до", dateText(board.close_at_ms))}
+      ${metric("Статус доски", board.closed ? "Закрыта" : "Открыта")}
+      ${metric("Минимум участников", numberText(board.rules?.min))}
+      ${metric("Минимальный уровень", numberText(board.rules?.minLevel))}
+      ${metric("Время в гильдии", board.rules?.joinHours == null ? "—" : `${numberText(board.rules.joinHours)} ч`)}
+    </div>` : empty("Доска контрактов пока не получена.");
+  return `
+    <section class="panel content-panel">
+      <div class="mini-metrics">
+        ${metric("Гильдий", numberText(counts.guilds ?? 0))}
+        ${metric("В каталоге", numberText(counts.listed_guilds ?? 0))}
+        ${metric("Активных членств", numberText(counts.active_memberships ?? 0))}
+        ${metric("Известных участников", numberText(counts.known_members ?? 0))}
+        ${metric("Изменений состава", numberText(counts.member_events ?? 0))}
+        ${metric("Контрактов", numberText(counts.contracts ?? 0))}
+      </div>
+    </section>
+    <section class="panel content-panel">
+      <div class="panel-head"><div><h2>Каталог гильдий</h2><p>Публичные карточки и последние наблюдения составов</p></div><span class="count-chip">${numberText(guilds.length)}</span></div>
+      ${guildRows}
+    </section>
+    <section class="panel content-panel">
+      <div class="panel-head"><div><h2>Доска контрактов</h2><p>Общие условия заданий наёмников</p></div></div>
+      ${boardHead}
+      ${contracts}
+    </section>
+    <section class="panel content-panel">
+      <div class="panel-head"><div><h2>История состава</h2><p>События выводятся из последовательных полных снимков</p></div></div>
+      ${memberEvents}
+    </section>
+    <section class="panel content-panel">
+      <p class="muted">Сборы и бои citymon не поступают через разрешённый GET/SSE интерфейс игры. Отсутствие участника считается только выводом по полному снимку состава, а не подтверждённым выходом.</p>
+    </section>`;
+}
+
 function renderGenericModule(moduleId, data) {
   if (moduleId === "arena") return `<section class="panel content-panel">${empty("Статистика арены пока недоступна", "Когда появятся общие результаты боёв, здесь будут показаны матчи и достижения игроков.")}</section>`;
   if (moduleId === "crafts") return `<section class="panel content-panel">${empty("Статистика ремёсел появится позже", "Здесь появятся общие сведения о создании предметов и мастерах.")}</section>`;
@@ -1075,6 +1195,7 @@ function renderModuleContent(moduleId, data) {
   if (moduleId === "mine") return renderMine(data);
   if (moduleId === "quest") return renderQuest(data);
   if (moduleId === "chat") return renderChat(data);
+  if (moduleId === "guilds") return renderGuilds(data);
   return renderGenericModule(moduleId, data);
 }
 

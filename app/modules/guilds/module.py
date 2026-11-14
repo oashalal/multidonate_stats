@@ -1,0 +1,530 @@
+from __future__ import annotations
+
+import json
+import math
+from typing import Any
+
+from app.core.config import settings
+from app.core.http_client import GameApiError
+from app.core.module import BaseModule
+from app.core.utils import is_number, json_dumps, payload_hash, utc_now, valid_login
+
+
+MEMBER_ROLES = {"leader", "lead", "officer", "trusted", "novice", "member"}
+CONTRACT_KINDS = {"hunt", "caravan", "fort", "rival"}
+
+
+def _text(value: Any, limit: int = 500) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value[:limit] if value else None
+
+
+def _id(value: Any) -> str | None:
+    if value is None or isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    value = str(value).strip()
+    return value[:80] if value else None
+
+
+def _int(value: Any, minimum: int = 0) -> int | None:
+    if not is_number(value):
+        return None
+    try:
+        number = float(value)
+        if not math.isfinite(number):
+            return None
+        result = int(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return result if result >= minimum else None
+
+
+def _bool(value: Any) -> int | None:
+    return 1 if value is True else 0 if value is False else None
+
+
+class GuildsModule(BaseModule):
+    """Shared guild directory, public membership snapshots and global contracts."""
+
+    module_id = "guilds"
+    display_name = "Гильдии"
+    description = (
+        "Общий каталог гильдий, публичные составы и доска контрактов. "
+        "Сборы и бои citymon пока недоступны через разрешённый GET/SSE API."
+    )
+    interval_seconds = 900
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self.interval_seconds = settings.guilds_interval_seconds
+        self.detail_batch_size = settings.guilds_detail_batch_size
+
+    async def on_initialize(self) -> None:
+        db = self.db.db
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS guilds (
+                guild_id TEXT PRIMARY KEY, name TEXT NOT NULL, tag TEXT, emblem TEXT,
+                level INTEGER, xp INTEGER, member_count INTEGER, member_limit INTEGER,
+                is_open INTEGER, description TEXT, is_listed INTEGER NOT NULL DEFAULT 1,
+                roster_complete INTEGER, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+                last_detail_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_guilds_listed_name ON guilds(is_listed,name COLLATE NOCASE);
+
+            CREATE TABLE IF NOT EXISTS guild_observations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL,
+                observed_at TEXT NOT NULL, payload_hash TEXT NOT NULL, payload_json TEXT NOT NULL,
+                UNIQUE(guild_id,payload_hash)
+            );
+            CREATE INDEX IF NOT EXISTS idx_guild_observations_time
+                ON guild_observations(guild_id,observed_at DESC);
+
+            CREATE TABLE IF NOT EXISTS guild_memberships (
+                guild_id TEXT NOT NULL, login TEXT NOT NULL COLLATE NOCASE, display_name TEXT,
+                role TEXT NOT NULL, joined_at_ms INTEGER, first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL, last_observed_at TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(guild_id,login)
+            );
+            CREATE INDEX IF NOT EXISTS idx_guild_memberships_login
+                ON guild_memberships(login COLLATE NOCASE,active);
+            CREATE INDEX IF NOT EXISTS idx_guild_memberships_guild
+                ON guild_memberships(guild_id,active,role);
+
+            CREATE TABLE IF NOT EXISTS guild_member_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE,
+                guild_id TEXT NOT NULL, login TEXT NOT NULL COLLATE NOCASE,
+                event_type TEXT NOT NULL, old_role TEXT, new_role TEXT, observed_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_guild_member_events_login
+                ON guild_member_events(login COLLATE NOCASE,observed_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_guild_member_events_guild
+                ON guild_member_events(guild_id,observed_at DESC);
+
+            CREATE TABLE IF NOT EXISTS guild_war_boards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, battle_at_ms INTEGER, close_at_ms INTEGER,
+                is_closed INTEGER, rules_json TEXT NOT NULL, observed_at TEXT NOT NULL,
+                payload_hash TEXT NOT NULL UNIQUE
+            );
+            CREATE INDEX IF NOT EXISTS idx_guild_war_boards_time
+                ON guild_war_boards(observed_at DESC);
+
+            CREATE TABLE IF NOT EXISTS guild_contracts (
+                contract_key TEXT PRIMARY KEY, contract_id TEXT NOT NULL, battle_at_ms INTEGER,
+                kind TEXT NOT NULL, title TEXT, name TEXT, place TEXT, description TEXT, enemy TEXT,
+                win_xp INTEGER, win_coins INTEGER, win_gxp INTEGER, lose_xp INTEGER, lose_coins INTEGER,
+                taken INTEGER, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_guild_contracts_battle
+                ON guild_contracts(battle_at_ms DESC,last_seen_at DESC);
+            CREATE TABLE IF NOT EXISTS guild_contract_observations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, contract_key TEXT NOT NULL,
+                observed_at TEXT NOT NULL, payload_hash TEXT NOT NULL, payload_json TEXT NOT NULL,
+                UNIQUE(contract_key,payload_hash)
+            );
+            CREATE INDEX IF NOT EXISTS idx_guild_contract_observations_time
+                ON guild_contract_observations(contract_key,observed_at DESC);
+        """)
+        # A stable migration marker is reserved for future privacy/schema migrations.
+        self.meta_migrate("privacy_schema", "1")
+        db.commit()
+
+    def player_logins(self, payload: Any) -> set[str]:
+        # Roster observations must not become online/activity signals. Confirmed
+        # members are registered separately via add_players(record_activity=False).
+        return set()
+
+    @staticmethod
+    def _summary(row: Any, member_limit: int | None) -> dict[str, Any] | None:
+        if not isinstance(row, dict):
+            return None
+        gid, name = _id(row.get("id")), _text(row.get("name"), 120)
+        if not gid or not name:
+            return None
+        item: dict[str, Any] = {"id": gid, "name": name}
+        for key, size in (("tag", 8), ("emblem", 48)):
+            value = _text(row.get(key), size)
+            if value is not None:
+                item[key] = value
+        for key in ("level", "count", "free"):
+            value = _int(row.get(key))
+            if value is not None:
+                item[key] = value
+        opened = _bool(row.get("open"))
+        if opened is not None:
+            item["open"] = bool(opened)
+        if member_limit is not None:
+            item["limit"] = member_limit
+        return item
+
+    @staticmethod
+    def _detail(raw: Any, requested_id: str) -> dict[str, Any] | None:
+        if not isinstance(raw, dict) or raw.get("ok") is not True or not isinstance(raw.get("guild"), dict):
+            return None
+        src = raw["guild"]
+        gid = _id(src.get("id")) or requested_id
+        name = _text(src.get("name"), 120)
+        if gid != requested_id or not name:
+            return None
+        guild: dict[str, Any] = {"id": gid, "name": name}
+        for key, size in (("tag", 8), ("emblem", 48), ("descr", 500)):
+            value = _text(src.get(key), size)
+            if value is not None:
+                guild[key] = value
+        for key in ("level", "xp", "count", "limit"):
+            value = _int(src.get(key))
+            if value is not None:
+                guild[key] = value
+        opened = _bool(src.get("open"))
+        if opened is not None:
+            guild["open"] = bool(opened)
+
+        members = None
+        complete = False
+        if isinstance(raw.get("members"), list):
+            raw_members = raw["members"]
+            members = []
+            for member in raw_members:
+                if not isinstance(member, dict):
+                    continue
+                login = valid_login(member.get("login"))
+                role = _text(member.get("role"), 24)
+                if not login or role not in MEMBER_ROLES:
+                    continue
+                entry: dict[str, Any] = {"login": login, "role": role}
+                display = _text(member.get("name"), 80)
+                joined = _int(member.get("joinedAt"))
+                if display:
+                    entry["name"] = display
+                if joined is not None:
+                    entry["joinedAt"] = joined
+                members.append(entry)
+            count = _int(guild.get("count"))
+            complete = (
+                len(members) == len(raw_members)
+                and len({m["login"] for m in members}) == len(members)
+                and count is not None and count == len(raw_members)
+            )
+        return {"guild": guild, "members": members, "roster_complete": complete}
+
+    @staticmethod
+    def _contract(raw: Any) -> dict[str, Any] | None:
+        if not isinstance(raw, dict):
+            return None
+        cid, kind = _id(raw.get("cid")), _text(raw.get("kind"), 24)
+        if not cid or kind not in CONTRACT_KINDS:
+            return None
+        item: dict[str, Any] = {"cid": cid, "kind": kind}
+        for key, size in (("title", 120), ("name", 120), ("place", 120),
+                          ("desc", 500), ("enemy", 24)):
+            value = _text(raw.get(key), size)
+            if value is not None:
+                item[key] = value
+        for key in ("battleAt", "taken"):
+            value = _int(raw.get(key))
+            if value is not None:
+                item[key] = value
+        for group, keys in (("win", ("xp", "coins", "gxp")), ("lose", ("xp", "coins"))):
+            src = raw.get(group)
+            if isinstance(src, dict):
+                values = {key: n for key in keys if (n := _int(src.get(key))) is not None}
+                if values:
+                    item[group] = values
+        return item
+
+    async def _save_index(self, raw: dict[str, Any]) -> list[str]:
+        member_limit = _int(raw.get("limit"))
+        rows = raw.get("guilds")
+        if not isinstance(rows, list):
+            return []
+        guilds = [item for row in rows if (item := self._summary(row, member_limit))]
+        safe: dict[str, Any] = {"guilds": guilds}
+        if member_limit is not None:
+            safe["limit"] = member_limit
+        await self.db.save_snapshot("/api/guilds", safe)
+        now, db = utc_now(), self.db.db
+        if guilds:
+            db.execute("UPDATE guilds SET is_listed=0")
+        for item in guilds:
+            db.execute("""
+                INSERT INTO guilds(guild_id,name,tag,emblem,level,member_count,member_limit,
+                    is_open,is_listed,first_seen_at,last_seen_at)
+                VALUES(?,?,?,?,?,?,?,?,1,?,?)
+                ON CONFLICT(guild_id) DO UPDATE SET name=excluded.name,
+                    tag=COALESCE(excluded.tag,guilds.tag),emblem=COALESCE(excluded.emblem,guilds.emblem),
+                    level=COALESCE(excluded.level,guilds.level),
+                    member_count=COALESCE(excluded.member_count,guilds.member_count),
+                    member_limit=COALESCE(excluded.member_limit,guilds.member_limit),
+                    is_open=COALESCE(excluded.is_open,guilds.is_open),
+                    is_listed=1,last_seen_at=excluded.last_seen_at
+            """, (item["id"], item["name"], item.get("tag"), item.get("emblem"),
+                  item.get("level"), item.get("count"), member_limit,
+                  int(item["open"]) if "open" in item else None, now, now))
+        db.commit()
+        return [item["id"] for item in guilds]
+
+    def _member_event(self, gid: str, login: str, kind: str,
+                      old_role: str | None, new_role: str | None, observed: str) -> None:
+        key = payload_hash([gid, login, kind, old_role, new_role, observed])
+        self.db.db.execute("""
+            INSERT OR IGNORE INTO guild_member_events(
+                event_key,guild_id,login,event_type,old_role,new_role,observed_at
+            ) VALUES(?,?,?,?,?,?,?)
+        """, (key, gid, login, kind, old_role, new_role, observed))
+
+    async def _ingest_detail(self, gid: str, raw: Any) -> dict[str, str | None]:
+        detail = self._detail(raw, gid)
+        if detail is None:
+            return {}
+        guild, members = detail["guild"], detail["members"]
+        now = utc_now()
+        safe: dict[str, Any] = {"guild": guild, "roster_complete": detail["roster_complete"]}
+        if members is not None:
+            safe["members"] = members
+        digest = payload_hash(safe)
+        await self.db.save_snapshot("/api/guilds/guild", safe)
+        db = self.db.db
+        db.execute("""
+            INSERT INTO guild_observations(guild_id,observed_at,payload_hash,payload_json)
+            VALUES(?,?,?,?) ON CONFLICT(guild_id,payload_hash)
+            DO UPDATE SET observed_at=excluded.observed_at
+        """, (gid, now, digest, json_dumps(safe)))
+        db.execute("""
+            INSERT INTO guilds(guild_id,name,tag,emblem,level,xp,member_count,member_limit,
+                is_open,description,roster_complete,first_seen_at,last_seen_at,last_detail_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(guild_id) DO UPDATE SET name=excluded.name,
+                tag=COALESCE(excluded.tag,guilds.tag),emblem=COALESCE(excluded.emblem,guilds.emblem),
+                level=COALESCE(excluded.level,guilds.level),xp=COALESCE(excluded.xp,guilds.xp),
+                member_count=COALESCE(excluded.member_count,guilds.member_count),
+                member_limit=COALESCE(excluded.member_limit,guilds.member_limit),
+                is_open=COALESCE(excluded.is_open,guilds.is_open),
+                description=COALESCE(excluded.description,guilds.description),
+                roster_complete=excluded.roster_complete,last_seen_at=excluded.last_seen_at,
+                last_detail_at=excluded.last_detail_at
+        """, (gid, guild["name"], guild.get("tag"), guild.get("emblem"), guild.get("level"),
+              guild.get("xp"), guild.get("count"), guild.get("limit"),
+              int(guild["open"]) if "open" in guild else None, guild.get("descr"),
+              int(detail["roster_complete"]), now, now, now))
+
+        discovered: dict[str, str | None] = {}
+        if members is not None:
+            seen: set[str] = set()
+            for member in members:
+                login, role = member["login"], member["role"]
+                seen.add(login)
+                discovered[login] = member.get("name")
+                previous = db.execute(
+                    "SELECT role,active FROM guild_memberships WHERE guild_id=? AND login=? COLLATE NOCASE",
+                    (gid, login),
+                ).fetchone()
+                if previous is None:
+                    self._member_event(gid, login, "first_seen", None, role, now)
+                else:
+                    if not previous["active"]:
+                        self._member_event(gid, login, "reappeared", previous["role"], role, now)
+                    if previous["role"] != role:
+                        self._member_event(gid, login, "role_changed", previous["role"], role, now)
+                db.execute("""
+                    INSERT INTO guild_memberships(guild_id,login,display_name,role,joined_at_ms,
+                        first_seen_at,last_seen_at,last_observed_at,active)
+                    VALUES(?,?,?,?,?,?,?,?,1)
+                    ON CONFLICT(guild_id,login) DO UPDATE SET
+                        display_name=COALESCE(excluded.display_name,guild_memberships.display_name),
+                        role=excluded.role,
+                        joined_at_ms=COALESCE(excluded.joined_at_ms,guild_memberships.joined_at_ms),
+                        last_seen_at=excluded.last_seen_at,last_observed_at=excluded.last_observed_at,
+                        active=1
+                """, (gid, login, member.get("name"), role, member.get("joinedAt"), now, now, now))
+
+            # Absence is an inference, and only complete rosters can support it.
+            if detail["roster_complete"]:
+                old_rows = db.execute(
+                    "SELECT login,role FROM guild_memberships WHERE guild_id=? AND active=1", (gid,)
+                ).fetchall()
+                for old in old_rows:
+                    if old["login"].lower() not in seen:
+                        db.execute(
+                            "UPDATE guild_memberships SET active=0,last_observed_at=? WHERE guild_id=? AND login=? COLLATE NOCASE",
+                            (now, gid, old["login"]),
+                        )
+                        self._member_event(gid, old["login"], "missing_from_roster", old["role"], None, now)
+        db.commit()
+        return discovered
+
+    async def _collect_board(self) -> bool:
+        try:
+            raw = await self.ctx.api.get_json("/api/guilds/war/board")
+        except GameApiError as exc:
+            self.log.info("Общая доска контрактов недоступна: %s", type(exc).__name__)
+            return not ("HTTP 429" in str(exc) or "HTTP 503" in str(exc))
+        if not isinstance(raw, dict) or raw.get("ok") is not True:
+            return True
+        safe: dict[str, Any] = {}
+        battle, close, closed = _int(raw.get("battleAt")), _int(raw.get("closeAt")), _bool(raw.get("closed"))
+        if battle is not None:
+            safe["battleAt"] = battle
+        if close is not None:
+            safe["closeAt"] = close
+        if closed is not None:
+            safe["closed"] = bool(closed)
+        rules: dict[str, int] = {}
+        if isinstance(raw.get("rules"), dict):
+            for key in ("min", "minLevel", "joinHours"):
+                if (value := _int(raw["rules"].get(key))) is not None:
+                    rules[key] = value
+        safe["rules"] = rules
+        source = raw.get("contracts")
+        contracts = [item for row in source if (item := self._contract(row))] if isinstance(source, list) else []
+        safe["contracts"] = contracts
+        await self.db.save_snapshot("/api/guilds/war/board", safe)
+        now, digest, db = utc_now(), payload_hash(safe), self.db.db
+        db.execute("""
+            INSERT INTO guild_war_boards(battle_at_ms,close_at_ms,is_closed,rules_json,observed_at,payload_hash)
+            VALUES(?,?,?,?,?,?) ON CONFLICT(payload_hash) DO UPDATE SET observed_at=excluded.observed_at
+        """, (battle, close, closed, json_dumps(rules), now, digest))
+        for item in contracts:
+            key = f"{item['cid']}:{item.get('battleAt','')}"
+            chash = payload_hash(item)
+            win, lose = item.get("win", {}), item.get("lose", {})
+            db.execute("""
+                INSERT INTO guild_contracts(contract_key,contract_id,battle_at_ms,kind,title,name,
+                    place,description,enemy,win_xp,win_coins,win_gxp,lose_xp,lose_coins,taken,
+                    first_seen_at,last_seen_at,payload_json)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(contract_key) DO UPDATE SET kind=excluded.kind,title=excluded.title,
+                    name=excluded.name,place=excluded.place,description=excluded.description,
+                    enemy=excluded.enemy,win_xp=excluded.win_xp,win_coins=excluded.win_coins,
+                    win_gxp=excluded.win_gxp,lose_xp=excluded.lose_xp,lose_coins=excluded.lose_coins,
+                    taken=excluded.taken,last_seen_at=excluded.last_seen_at,payload_json=excluded.payload_json
+            """, (key, item["cid"], item.get("battleAt"), item["kind"], item.get("title"),
+                  item.get("name"), item.get("place"), item.get("desc"), item.get("enemy"),
+                  win.get("xp"), win.get("coins"), win.get("gxp"), lose.get("xp"),
+                  lose.get("coins"), item.get("taken"), now, now, json_dumps(item)))
+            db.execute("""
+                INSERT OR IGNORE INTO guild_contract_observations(
+                    contract_key,observed_at,payload_hash,payload_json
+                ) VALUES(?,?,?,?)
+            """, (key, now, chash, json_dumps(item)))
+        db.commit()
+        return True
+
+    async def collect_once(self) -> None:
+        index = await self.ctx.api.get_json("/api/guilds")
+        if not isinstance(index, dict) or index.get("ok") is not True or not isinstance(index.get("guilds"), list):
+            return
+        guild_ids = await self._save_index(index)
+        if not await self._collect_board():
+            return
+        if not guild_ids:
+            return
+
+        cursor = (_int(self.meta_get("detail_cursor")) or 0) % len(guild_ids)
+        batch_size = min(self.detail_batch_size, len(guild_ids))
+        players: dict[str, str | None] = {}
+        consumed = 0
+        for offset in range(batch_size):
+            gid = guild_ids[(cursor + offset) % len(guild_ids)]
+            try:
+                raw = await self.ctx.api.get_json("/api/guilds/guild", params={"id": gid})
+            except GameApiError as exc:
+                if "HTTP 429" in str(exc) or "HTTP 503" in str(exc):
+                    break
+                self.log.info("Карточка гильдии пропущена (%s)", type(exc).__name__)
+                consumed += 1
+                continue
+            except Exception as exc:  # noqa: BLE001 - isolate an individual guild
+                self.log.info("Карточка гильдии пропущена (%s)", type(exc).__name__)
+                consumed += 1
+                continue
+            try:
+                players.update(await self._ingest_detail(gid, raw))
+            except Exception as exc:  # noqa: BLE001 - isolate an individual guild
+                self.log.warning("Не удалось сохранить карточку гильдии (%s)", type(exc).__name__)
+            consumed += 1
+        self.meta_set("detail_cursor", str((cursor + consumed) % len(guild_ids)))
+        self.db.db.commit()
+        if players:
+            await self.ctx.core_db.add_players(players, self.module_id, record_activity=False)
+
+    async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
+        limit = max(1, min(int(limit), 200))
+        db = self.db.db
+        guilds = [dict(r) for r in db.execute("""
+            SELECT guild_id,name,tag,emblem,level,xp,member_count,member_limit,is_open,
+                description,is_listed,roster_complete,first_seen_at,last_seen_at,last_detail_at
+            FROM guilds ORDER BY is_listed DESC,member_count DESC,name COLLATE NOCASE LIMIT ?
+        """, (limit,)).fetchall()]
+        counts = {
+            "guilds": db.execute("SELECT COUNT(*) FROM guilds").fetchone()[0],
+            "listed_guilds": db.execute("SELECT COUNT(*) FROM guilds WHERE is_listed=1").fetchone()[0],
+            "active_memberships": db.execute("SELECT COUNT(*) FROM guild_memberships WHERE active=1").fetchone()[0],
+            "known_members": db.execute("SELECT COUNT(DISTINCT login) FROM guild_memberships").fetchone()[0],
+            "member_events": db.execute("SELECT COUNT(*) FROM guild_member_events").fetchone()[0],
+            "contracts": db.execute("SELECT COUNT(*) FROM guild_contracts").fetchone()[0],
+        }
+        board = db.execute("""
+            SELECT battle_at_ms,close_at_ms,is_closed,rules_json,observed_at
+            FROM guild_war_boards ORDER BY observed_at DESC LIMIT 1
+        """).fetchone()
+        contracts = [dict(r) for r in db.execute("""
+            SELECT contract_id,battle_at_ms,kind,title,name,place,description,enemy,
+                win_xp,win_coins,win_gxp,lose_xp,lose_coins,taken,first_seen_at,last_seen_at
+            FROM guild_contracts ORDER BY battle_at_ms DESC,last_seen_at DESC LIMIT ?
+        """, (limit,)).fetchall()]
+        events = [dict(r) for r in db.execute("""
+            SELECT guild_id,login,event_type,old_role,new_role,observed_at
+            FROM guild_member_events ORDER BY observed_at DESC,id DESC LIMIT ?
+        """, (limit,)).fetchall()]
+        war = None
+        if board:
+            war = {
+                "battle_at_ms": board["battle_at_ms"], "close_at_ms": board["close_at_ms"],
+                "closed": None if board["is_closed"] is None else bool(board["is_closed"]),
+                "rules": json.loads(board["rules_json"]), "observed_at": board["observed_at"],
+                "contracts": contracts,
+            }
+        return {
+            "kind": self.module_id, "available": bool(guilds or board), "counts": counts,
+            "guilds": guilds, "war_board": war, "member_events": events,
+            "limitations": {
+                "citymon_lobbies": "not_collected_get_only_api",
+                "member_departures": "inferred_from_complete_roster_snapshots",
+            },
+        }
+
+    async def player_profile(self, login: str) -> dict[str, Any]:
+        login = valid_login(login)
+        if not login:
+            return {"available": False, "stats": {}, "memberships": [], "events": []}
+        db = self.db.db
+        memberships = [dict(r) for r in db.execute("""
+            SELECT m.guild_id,g.name AS guild_name,g.tag AS guild_tag,m.display_name,m.role,
+                m.joined_at_ms,m.first_seen_at,m.last_seen_at,m.last_observed_at,m.active
+            FROM guild_memberships m LEFT JOIN guilds g ON g.guild_id=m.guild_id
+            WHERE m.login=? COLLATE NOCASE
+            ORDER BY m.active DESC,m.last_seen_at DESC LIMIT 100
+        """, (login,)).fetchall()]
+        events = [dict(r) for r in db.execute("""
+            SELECT e.guild_id,g.name AS guild_name,e.event_type,e.old_role,e.new_role,e.observed_at
+            FROM guild_member_events e LEFT JOIN guilds g ON g.guild_id=e.guild_id
+            WHERE e.login=? COLLATE NOCASE
+            ORDER BY e.observed_at DESC,e.id DESC LIMIT 100
+        """, (login,)).fetchall()]
+        if not memberships and not events:
+            return {"available": False, "stats": {}, "memberships": [], "events": []}
+        return {
+            "available": True,
+            "stats": {
+                "guilds_seen": len({r["guild_id"] for r in memberships}),
+                "active_guilds": sum(1 for r in memberships if r["active"]),
+                "role_changes": sum(1 for r in events if r["event_type"] == "role_changed"),
+                "missing_from_roster": sum(1 for r in events if r["event_type"] == "missing_from_roster"),
+            },
+            "memberships": memberships, "events": events,
+        }
+
+
+MODULE_CLASS = GuildsModule
