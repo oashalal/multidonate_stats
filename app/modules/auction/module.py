@@ -128,6 +128,27 @@ class AuctionModule(BaseModule):
             );
             CREATE INDEX IF NOT EXISTS idx_auction_enh_samples_item_level_time
                 ON auction_item_enhancement_samples(item_id, enhancement_key, id);
+            CREATE TABLE IF NOT EXISTS auction_market_samples (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sample_hash TEXT NOT NULL,
+                active_lots INTEGER NOT NULL,
+                total_quantity INTEGER NOT NULL,
+                priced_lots INTEGER NOT NULL,
+                gross_asking_value REAL NOT NULL,
+                average_unit_price REAL,
+                median_unit_price REAL,
+                min_unit_price REAL,
+                max_unit_price REAL,
+                active_sellers INTEGER NOT NULL,
+                active_items INTEGER NOT NULL,
+                slot_counts_json TEXT NOT NULL,
+                rarity_counts_json TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                seen_count INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE INDEX IF NOT EXISTS idx_auction_market_samples_time
+                ON auction_market_samples(observed_at DESC,id DESC);
             CREATE TABLE IF NOT EXISTS auction_config (
                 singleton_id INTEGER PRIMARY KEY CHECK(singleton_id=1),
                 enabled INTEGER,
@@ -380,6 +401,7 @@ class AuctionModule(BaseModule):
             await self.ctx.core_db.add_players(sellers, self.module_id)
             self._record_item_samples(affected_item_ids, now)
             self._record_item_enhancement_samples(affected_item_ids, now)
+            self._record_market_sample(now)
 
         # hist points are positional arrays. The site's auction.js reads r[0] as the
         # sale price and r[1] as the item enhancement level (see usual()); the other two
@@ -551,6 +573,237 @@ class AuctionModule(BaseModule):
                     ),
                 )
 
+
+    def _current_market_metrics(self) -> dict[str, Any]:
+        """Build a market-wide view from the current public listings."""
+        rows = self.db.db.execute(
+            """SELECT l.seller_login,l.item_id,l.quantity,l.price,
+                      c.name AS item_name,c.slot,c.rarity
+               FROM auction_lots_current l
+               LEFT JOIN auction_catalog_items c ON c.item_id=l.item_id
+               WHERE l.active=1"""
+        ).fetchall()
+        slot_groups: dict[str, dict[str, Any]] = {}
+        rarity_groups: dict[str, dict[str, Any]] = {}
+        item_groups: dict[str, dict[str, Any]] = {}
+        sellers: set[str] = set()
+        items: set[str] = set()
+        unit_prices: list[float] = []
+        total_quantity = 0
+        priced_quantity = 0
+        priced_lots = 0
+        gross_asking_value = 0.0
+
+        def quantity_of(value: Any) -> int:
+            try:
+                quantity = int(value or 0)
+            except (TypeError, ValueError, OverflowError):
+                quantity = 0
+            return max(1, quantity)
+
+        def add_group(groups: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
+            group = groups.setdefault(key, {
+                "key": key, "active_lots": 0, "total_quantity": 0,
+                "gross_asking_value": 0.0, "priced_lots": 0,
+            })
+            group["active_lots"] += 1
+            return group
+
+        for row in rows:
+            quantity = quantity_of(row["quantity"])
+            total_quantity += quantity
+            seller = str(row["seller_login"] or "").strip()
+            item_id = str(row["item_id"] or "").strip()
+            if seller:
+                sellers.add(seller.casefold())
+            if item_id:
+                items.add(item_id)
+
+            slot_key = str(row["slot"] or "unknown")
+            rarity_key = str(row["rarity"] or "unknown")
+            slot_group = add_group(slot_groups, slot_key)
+            rarity_group = add_group(rarity_groups, rarity_key)
+            slot_group["total_quantity"] += quantity
+            rarity_group["total_quantity"] += quantity
+
+            item_group = item_groups.setdefault(item_id or "unknown", {
+                "item_id": item_id or "unknown",
+                "item_name": str(row["item_name"] or item_id or "Неизвестный предмет"),
+                "active_lots": 0, "total_quantity": 0, "priced_quantity": 0,
+                "gross_asking_value": 0.0, "priced_lots": 0,
+                "unit_prices": [],
+            })
+            item_group["active_lots"] += 1
+            item_group["total_quantity"] += quantity
+
+            price = row["price"]
+            if not is_number(price):
+                continue
+            numeric_price = float(price)
+            if not math.isfinite(numeric_price) or numeric_price < 0:
+                continue
+
+            unit_price = numeric_price / quantity
+            unit_prices.append(unit_price)
+            priced_lots += 1
+            priced_quantity += quantity
+            gross_asking_value += numeric_price
+            for group in (slot_group, rarity_group):
+                group["gross_asking_value"] += numeric_price
+                group["priced_lots"] += 1
+            item_group["gross_asking_value"] += numeric_price
+            item_group["priced_quantity"] += quantity
+            item_group["priced_lots"] += 1
+            item_group["unit_prices"].append(unit_price)
+
+        sorted_prices = sorted(unit_prices)
+        if sorted_prices:
+            middle = len(sorted_prices) // 2
+            median_price = (
+                sorted_prices[middle]
+                if len(sorted_prices) % 2
+                else (sorted_prices[middle - 1] + sorted_prices[middle]) / 2
+            )
+            average_price = gross_asking_value / priced_quantity if priced_quantity else None
+            min_price = sorted_prices[0]
+            max_price = sorted_prices[-1]
+        else:
+            average_price = median_price = min_price = max_price = None
+
+        def finish_groups(groups: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+            result = []
+            for group in groups.values():
+                row_data = dict(group)
+                row_data["gross_asking_value"] = round(float(row_data["gross_asking_value"]), 2)
+                quantity = int(row_data["total_quantity"])
+                row_data["average_unit_price"] = (
+                    round(row_data["gross_asking_value"] / quantity, 2)
+                    if row_data["priced_lots"] and quantity else None
+                )
+                result.append(row_data)
+            result.sort(key=lambda group: (-group["active_lots"], str(group["key"]).casefold()))
+            return result
+
+        top_items = []
+        for group in item_groups.values():
+            unit_values = group.pop("unit_prices")
+            group["gross_asking_value"] = round(float(group["gross_asking_value"]), 2)
+            group["average_unit_price"] = (
+                round(group["gross_asking_value"] / group["priced_quantity"], 2)
+                if group["priced_quantity"] else None
+            )
+            group["min_unit_price"] = round(min(unit_values), 2) if unit_values else None
+            group["max_unit_price"] = round(max(unit_values), 2) if unit_values else None
+            top_items.append(group)
+        top_items.sort(
+            key=lambda group: (
+                -float(group["gross_asking_value"]),
+                -int(group["active_lots"]),
+                str(group["item_name"]).casefold(),
+            )
+        )
+
+        return {
+            "active_lots": len(rows),
+            "total_quantity": total_quantity,
+            "priced_lots": priced_lots,
+            "unpriced_lots": len(rows) - priced_lots,
+            "gross_asking_value": round(gross_asking_value, 2),
+            "average_unit_price": round(average_price, 2) if average_price is not None else None,
+            "median_unit_price": round(median_price, 2) if median_price is not None else None,
+            "min_unit_price": round(min_price, 2) if min_price is not None else None,
+            "max_unit_price": round(max_price, 2) if max_price is not None else None,
+            "active_sellers": len(sellers),
+            "active_items": len(items),
+            "slots": finish_groups(slot_groups),
+            "rarities": finish_groups(rarity_groups),
+            "top_items": top_items[:12],
+        }
+
+    def _record_market_sample(self, observed_at: str) -> None:
+        """Persist a compact market time-series point, with a five-minute heartbeat."""
+        metrics = self._current_market_metrics()
+        sample = {
+            key: metrics[key] for key in (
+                "active_lots", "total_quantity", "priced_lots", "gross_asking_value",
+                "average_unit_price", "median_unit_price", "min_unit_price", "max_unit_price",
+                "active_sellers", "active_items",
+            )
+        }
+        slot_counts = {row["key"]: row["active_lots"] for row in metrics["slots"]}
+        rarity_counts = {row["key"]: row["active_lots"] for row in metrics["rarities"]}
+        digest = payload_hash({
+            **sample,
+            "slot_counts": slot_counts,
+            "rarity_counts": rarity_counts,
+        })
+        db = self.db.db
+        previous = db.execute(
+            """SELECT id,observed_at FROM auction_market_samples
+               WHERE sample_hash=? ORDER BY id DESC LIMIT 1""",
+            (digest,),
+        ).fetchone()
+        if previous:
+            try:
+                elapsed = (
+                    datetime.fromisoformat(observed_at)
+                    - datetime.fromisoformat(previous["observed_at"])
+                ).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                elapsed = 300
+            if 0 <= elapsed < 300:
+                db.execute(
+                    """UPDATE auction_market_samples
+                       SET last_seen_at=?,seen_count=seen_count+1 WHERE id=?""",
+                    (observed_at, previous["id"]),
+                )
+                return
+
+        db.execute(
+            """INSERT INTO auction_market_samples
+               (sample_hash,active_lots,total_quantity,priced_lots,gross_asking_value,
+                average_unit_price,median_unit_price,min_unit_price,max_unit_price,
+                active_sellers,active_items,slot_counts_json,rarity_counts_json,
+                observed_at,last_seen_at,seen_count)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)""",
+            (
+                digest, sample["active_lots"], sample["total_quantity"], sample["priced_lots"],
+                sample["gross_asking_value"], sample["average_unit_price"], sample["median_unit_price"],
+                sample["min_unit_price"], sample["max_unit_price"], sample["active_sellers"],
+                sample["active_items"], json_dumps(slot_counts), json_dumps(rarity_counts),
+                observed_at, observed_at,
+            ),
+        )
+
+    def _market_analytics(self, history_limit: int = 2000) -> dict[str, Any]:
+        """Return current market composition plus bounded market-wide history."""
+        db = self.db.db
+        safe_limit = max(1, min(int(history_limit), 5000))
+        total_points = int(db.execute(
+            "SELECT COUNT(*) FROM auction_market_samples"
+        ).fetchone()[0])
+        rows = db.execute(
+            """SELECT observed_at,last_seen_at,seen_count,active_lots,total_quantity,
+                      priced_lots,gross_asking_value,average_unit_price,median_unit_price,
+                      min_unit_price,max_unit_price,active_sellers,active_items
+               FROM auction_market_samples ORDER BY id DESC LIMIT ?""",
+            (safe_limit,),
+        ).fetchall()
+        history = [dict(row) for row in reversed(rows)]
+        current = self._current_market_metrics()
+        current.pop("slots", None)
+        current.pop("rarities", None)
+        current.pop("top_items", None)
+        return {
+            "current": current,
+            "slots": self._current_market_metrics()["slots"],
+            "rarities": self._current_market_metrics()["rarities"],
+            "top_items": self._current_market_metrics()["top_items"],
+            "history": history,
+            "history_point_count": total_points,
+            "history_truncated": total_points > len(history),
+        }
+
     def _lots_wipe_pending(self, db: Any) -> bool:
         """True when an empty lot list should be ignored once (active lots exist)."""
         has_active = db.execute(
@@ -660,9 +913,15 @@ class AuctionModule(BaseModule):
         }
 
     async def search_items(
-        self, query: str = "", limit: int = 20, rarity: str = "", slot: str = ""
+        self,
+        query: str = "",
+        limit: int = 20,
+        rarity: str = "",
+        slot: str = "",
+        sort: str = "activity",
+        offset: int = 0,
     ) -> dict[str, Any]:
-        """Search observed item IDs with optional rarity and equipment-type filters."""
+        """Search observed items with facets, market summaries and stable pagination."""
         db = self.db.db
         rows = db.execute(
             """WITH observed AS (
@@ -674,7 +933,19 @@ class AuctionModule(BaseModule):
                    )
                    GROUP BY item_id
                ), active AS (
-                   SELECT item_id, COUNT(*) AS active_lots
+                   SELECT item_id, COUNT(*) AS active_lots,
+                          COALESCE(SUM(COALESCE(NULLIF(quantity,0),1)),0) AS total_quantity,
+                          SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                   THEN price ELSE 0 END) AS gross_asking_value,
+                          SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                   THEN CAST(price AS REAL) ELSE 0 END)
+                            / NULLIF(SUM(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                              THEN COALESCE(NULLIF(quantity,0),1) ELSE 0 END),0)
+                            AS average_unit_price,
+                          MIN(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                   THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS min_unit_price,
+                          MAX(CASE WHEN typeof(price) IN ('integer','real') AND price>=0
+                                   THEN CAST(price AS REAL)/COALESCE(NULLIF(quantity,0),1) END) AS max_unit_price
                    FROM auction_lots_current WHERE active=1 GROUP BY item_id
                ), prices AS (
                    SELECT item_id, COUNT(*) AS price_points
@@ -682,40 +953,93 @@ class AuctionModule(BaseModule):
                )
                SELECT o.item_id, COALESCE(NULLIF(c.name,''),o.item_id) AS name,
                       c.slot,c.rarity,c.role,c.gear,COALESCE(a.active_lots,0) AS active_lots,
+                      COALESCE(a.total_quantity,0) AS total_quantity,
+                      COALESCE(a.gross_asking_value,0) AS gross_asking_value,
+                      a.average_unit_price,a.min_unit_price,a.max_unit_price,
                       COALESCE(p.price_points,0) AS price_points,o.last_seen_at
                FROM observed o
                LEFT JOIN auction_catalog_items c ON c.item_id=o.item_id
                LEFT JOIN active a ON a.item_id=o.item_id
-               LEFT JOIN prices p ON p.item_id=o.item_id
-               ORDER BY active_lots DESC,o.last_seen_at DESC,name COLLATE NOCASE"""
+               LEFT JOIN prices p ON p.item_id=o.item_id"""
         ).fetchall()
 
         normalized_query = str(query or "").strip().casefold().replace("ё", "е")
         normalized_rarity = str(rarity or "").strip().casefold()
         normalized_slot = str(slot or "").strip().casefold()
+        allowed_sorts = {"activity", "recent", "name", "lots", "price-low", "price-high", "value"}
+        selected_sort = str(sort or "activity").strip().casefold()
+        if selected_sort not in allowed_sorts:
+            selected_sort = "activity"
         facets = {
             "rarities": sorted({str(row["rarity"]) for row in rows if row["rarity"]}),
             "slots": sorted({str(row["slot"]) for row in rows if row["slot"]}),
         }
         found = []
-        for row in rows:
-            item = dict(row)
-            if normalized_query:
-                haystack = f'{item.get("name") or ""} {item.get("item_id") or ""}'.casefold().replace("ё", "е")
-                if normalized_query not in haystack:
-                    continue
+        for raw_row in rows:
+            item = dict(raw_row)
+            name = str(item.get("name") or "")
+            item_id = str(item.get("item_id") or "")
+            haystack = f"{name} {item_id}".casefold().replace("ё", "е")
+            if normalized_query and normalized_query not in haystack:
+                continue
             if normalized_rarity and str(item.get("rarity") or "").casefold() != normalized_rarity:
                 continue
             if normalized_slot and str(item.get("slot") or "").casefold() != normalized_slot:
                 continue
+            if normalized_query:
+                if item_id.casefold() == normalized_query:
+                    relevance = 0
+                elif name.casefold().replace("ё", "е").startswith(normalized_query):
+                    relevance = 1
+                else:
+                    relevance = 2
+            else:
+                relevance = 0
+            item["_relevance"] = relevance
             found.append(item)
 
-        safe_limit = max(1, min(int(limit), 100))
-        selected_items = found[:safe_limit]
+        def price_key(row: dict[str, Any]) -> tuple[int, float]:
+            value = row.get("average_unit_price")
+            return (1, 0.0) if value is None else (0, float(value))
 
-        # Add current per-enhancement unit prices to each search result. This is
-        # derived from active lots only and uses the same quantity-weighted formula
-        # as the item profile; historical samples and aggregate item stats stay intact.
+        if selected_sort == "name":
+            found.sort(key=lambda row: (
+                row["name"].casefold(), row["item_id"].casefold()
+            ))
+        elif selected_sort == "recent":
+            found.sort(key=lambda row: (
+                -int(row["active_lots"]), str(row["last_seen_at"] or ""), row["name"].casefold()
+            ))
+        elif selected_sort == "lots":
+            found.sort(key=lambda row: (
+                -int(row["active_lots"]), -int(row["total_quantity"]), row["name"].casefold()
+            ))
+        elif selected_sort == "price-low":
+            found.sort(key=lambda row: (
+                *price_key(row), row["name"].casefold()
+            ))
+        elif selected_sort == "price-high":
+            found.sort(key=lambda row: (
+                price_key(row)[0], -price_key(row)[1], row["name"].casefold()
+            ))
+        elif selected_sort == "value":
+            found.sort(key=lambda row: (
+                -float(row["gross_asking_value"] or 0), row["name"].casefold()
+            ))
+        else:
+            found.sort(key=lambda row: (
+                row["_relevance"], -int(row["active_lots"]),
+                str(row["last_seen_at"] or ""), row["name"].casefold()
+            ))
+
+        total = len(found)
+        safe_limit = max(1, min(int(limit), 100))
+        safe_offset = max(0, min(int(offset), 100000))
+        selected_items = found[safe_offset:safe_offset + safe_limit]
+        for item in selected_items:
+            item.pop("_relevance", None)
+
+        # Current per-enhancement unit prices are derived from active lots only.
         if selected_items:
             item_ids = [str(item["item_id"]) for item in selected_items]
             placeholders = ",".join("?" for _ in item_ids)
@@ -760,7 +1084,10 @@ class AuctionModule(BaseModule):
             "query": str(query or ""),
             "rarity": str(rarity or ""),
             "slot": str(slot or ""),
-            "total": len(found),
+            "sort": selected_sort,
+            "offset": safe_offset,
+            "limit": safe_limit,
+            "total": total,
             "filters": facets,
             "items": selected_items,
         }
@@ -1070,6 +1397,31 @@ class AuctionModule(BaseModule):
             estimated_gross_revenue - estimated_sales_commission
             if estimated_sales_commission is not None else None
         )
+        active_rows = [lot for lot in lots if lot.get("active")]
+        active_quantity = 0
+        active_asking_value = 0.0
+        active_priced_lots = 0
+        active_sales_commission = 0
+        active_priced_quantity = 0
+        active_unit_prices: list[float] = []
+        for lot in active_rows:
+            try:
+                quantity = int(lot.get("quantity") or 0)
+            except (TypeError, ValueError, OverflowError):
+                quantity = 0
+            quantity = max(1, quantity)
+            active_quantity += quantity
+            price = lot.get("price")
+            if not is_number(price) or float(price) < 0 or not math.isfinite(float(price)):
+                continue
+            numeric_price = float(price)
+            active_priced_lots += 1
+            active_asking_value += numeric_price
+            active_priced_quantity += quantity
+            active_unit_prices.append(numeric_price / quantity)
+            if commission_percent is not None:
+                active_sales_commission += math.floor(numeric_price * commission_percent / 100)
+
         # A separate item-level view supports a configurable trade-cycle estimate.
         # Lot price is the price of the whole lot; quantity is counted independently.
         trade_rows = self.db.db.execute(
@@ -1110,6 +1462,45 @@ class AuctionModule(BaseModule):
                 item[key] = int(item.get(key) or 0)
             item["gross_proceeds"] = item.get("gross_proceeds") or 0
             item["pricing_complete"] = item["unpriced_disappeared_lots"] == 0
+            active_item_lots = [
+                lot for lot in active_rows if str(lot.get("item_id") or "") == str(item.get("item_id") or "")
+            ]
+            item["active_asking_value"] = round(sum(
+                float(lot["price"]) for lot in active_item_lots
+                if is_number(lot.get("price")) and math.isfinite(float(lot["price"])) and float(lot["price"]) >= 0
+            ), 2)
+            item["active_priced_lots"] = sum(
+                1 for lot in active_item_lots
+                if is_number(lot.get("price")) and math.isfinite(float(lot["price"])) and float(lot["price"]) >= 0
+            )
+            item["active_unpriced_lots"] = item["active_lots"] - item["active_priced_lots"]
+            item["active_sales_commission"] = (
+                sum(math.floor(float(lot["price"]) * commission_percent / 100)
+                    for lot in active_item_lots
+                    if is_number(lot.get("price")) and math.isfinite(float(lot["price"])) and float(lot["price"]) >= 0)
+                if commission_percent is not None else None
+            )
+            item["active_net_asking_value"] = (
+                item["active_asking_value"] - item["active_sales_commission"]
+                if item["active_sales_commission"] is not None else None
+            )
+            active_price_pairs = [
+                (float(lot["price"]), max(1, int(lot.get("quantity") or 0)))
+                for lot in active_item_lots
+                if is_number(lot.get("price")) and math.isfinite(float(lot["price"])) and float(lot["price"]) >= 0
+            ]
+            item["active_average_unit_price"] = (
+                round(sum(price for price, _ in active_price_pairs) / sum(quantity for _, quantity in active_price_pairs), 2)
+                if active_price_pairs else None
+            )
+            item["active_min_unit_price"] = (
+                round(min(price / quantity for price, quantity in active_price_pairs), 2)
+                if active_price_pairs else None
+            )
+            item["active_max_unit_price"] = (
+                round(max(price / quantity for price, quantity in active_price_pairs), 2)
+                if active_price_pairs else None
+            )
             trade_items.append(item)
         return {
             "available": bool(lots or history),
@@ -1123,6 +1514,23 @@ class AuctionModule(BaseModule):
                 "sales_commission_percent": commission_percent,
                 "estimated_sales_commission": estimated_sales_commission,
                 "estimated_net_revenue": estimated_net_revenue,
+                "active_quantity": active_quantity,
+                "active_priced_lots": active_priced_lots,
+                "active_unpriced_lots": len(active_rows) - active_priced_lots,
+                "active_asking_value": round(active_asking_value, 2),
+                "active_sales_commission": (
+                    active_sales_commission if commission_percent is not None else None
+                ),
+                "active_net_asking_value": (
+                    round(active_asking_value - active_sales_commission, 2)
+                    if commission_percent is not None else None
+                ),
+                "active_average_unit_price": (
+                    round(active_asking_value / active_priced_quantity, 2)
+                    if active_priced_quantity else None
+                ),
+                "active_min_unit_price": round(min(active_unit_prices), 2) if active_unit_prices else None,
+                "active_max_unit_price": round(max(active_unit_prices), 2) if active_unit_prices else None,
             },
             "lots": lots,
             "history": history,
@@ -1139,6 +1547,9 @@ class AuctionModule(BaseModule):
             "price_points": int(db.execute("SELECT COUNT(*) FROM auction_price_points").fetchone()[0]),
             "market_samples": int(db.execute(
                 "SELECT COUNT(*) FROM auction_item_enhancement_samples WHERE active_lots>0 AND average_price>0"
+            ).fetchone()[0]),
+            "market_snapshots": int(db.execute(
+                "SELECT COUNT(*) FROM auction_market_samples"
             ).fetchone()[0]),
         }
         window_start = (
@@ -1264,6 +1675,7 @@ class AuctionModule(BaseModule):
         return {"kind": "auction", "counts": counts, "config": config, "items": items,
                 "lots": lots, "price_points": price_points, "price_movers": price_movers,
                 "theoretical_revenue": theoretical_revenue,
+                "market_analytics": self._market_analytics(2000),
                 "reference_values": reference_values}
 
 

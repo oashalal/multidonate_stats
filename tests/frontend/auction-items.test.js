@@ -20,6 +20,7 @@ function loadAuctionRenderer() {
     escapeHtml: value => String(value ?? ""),
     SLOT_LABELS: {},
     shortDate: value => String(value ?? ""),
+    dateText: value => String(value ?? ""),
   };
   vm.createContext(sandbox);
   vm.runInContext(source + "\nwindow.__testRenderAuctionItemProfile = renderAuctionItemProfile;", sandbox, { filename: "auction-items.js" });
@@ -63,4 +64,44 @@ test("auction item charts offer a last-hour period", () => {
   });
   assert.ok(html.includes('data-auction-chart-period="hour"'), html);
   assert.ok(html.includes("За последний час"), html);
+});
+
+
+test("market analytics render summary, period controls, charts and accessible hover points", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.render({
+    counts: { catalog_items: 3, active_lots: 4, sellers: 2, market_samples: 5, market_snapshots: 3 },
+    market_analytics: {
+      current: {
+        active_lots: 4, total_quantity: 6, gross_asking_value: 900,
+        average_unit_price: 150, median_unit_price: 140, active_sellers: 2,
+      },
+      history_point_count: 2,
+      history: [
+        { observed_at: "2026-11-14T10:00:00Z", median_unit_price: 120, average_unit_price: 130,
+          active_lots: 3, gross_asking_value: 500, active_sellers: 2 },
+        { observed_at: "2026-11-14T10:02:00Z", median_unit_price: 140, average_unit_price: 150,
+          active_lots: 4, gross_asking_value: 900, active_sellers: 2 },
+      ],
+      slots: [{ key: "weapon", active_lots: 3 }],
+      rarities: [{ key: "rare", active_lots: 2 }],
+      top_items: [{ item_id: "sword", item_name: "Меч", active_lots: 2, total_quantity: 3, gross_asking_value: 600 }],
+    },
+    price_movers: { minimum_points: 3, increased: [], decreased: [] },
+  });
+  assert.ok(html.includes("Аналитика рынка"), html);
+  assert.ok(html.includes('data-auction-market-period="hour"'), html);
+  assert.ok(html.includes("Медианная цена за штуку"), html);
+  assert.ok(html.includes('data-auction-chart-point="1"'), html);
+  assert.ok(html.includes("Предметы с наибольшей суммой витрины"), html);
+  assert.ok(html.includes('data-auction-item="sword"'), html);
+});
+
+test("auction item browser exposes sorting, reset and pagination controls", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.render({ counts: {}, price_movers: {} });
+  assert.ok(html.includes('id="auction-item-sort"'), html);
+  assert.ok(html.includes('value="price-high"'), html);
+  assert.ok(html.includes("Сбросить фильтры"), html);
+  assert.ok(html.includes('id="auction-item-results-footer"'), html);
 });

@@ -251,6 +251,8 @@ function renderAuctionTradeCalculator(section, login) {
         '<small class="cell-sub">' + escapeHtml(itemId) + '</small></td>' +
       '<td>' + numberText(disappearedQuantity) + '</td>' +
       '<td>' + numberText(activeQuantity) + '</td>' +
+      '<td>' + numberText(item.active_asking_value) + '</td>' +
+      '<td>' + (item.active_net_asking_value == null ? "—" : numberText(item.active_net_asking_value)) + '</td>' +
       '<td><input class="auction-cycle-input" type="number" min="0" step="1"' +
         ' value="' + escapeHtml(startingStock) + '"' +
         ' data-auction-cycle-field="starting-stock"' +
@@ -271,9 +273,9 @@ function renderAuctionTradeCalculator(section, login) {
   return '<section class="auction-cycle-section">' +
     '<div class="auction-cycle-head"><div><h4>Оценка торгового цикла</h4>' +
       '<p>Отдельный приблизительный расчёт по каждому предмету</p></div></div>' +
-    '<p class="auction-cycle-note">Условно считаем исчезнувшие лоты продажами. Докупка = исчезнувшие единицы + текущий остаток − начальный запас. Укажите начальный запас и закупочную цену за штуку. Денежный результат считается до комиссии и сбора за выставление; цены вводятся в тех же единицах, что и цена лота. Настройки сохраняются только в этом браузере.</p>' +
+    '<p class="auction-cycle-note">Условно считаем исчезнувшие лоты продажами. Докупка = исчезнувшие единицы + текущий остаток − начальный запас. Укажите начальный запас и закупочную цену за штуку. Сумма активных цен — оценка текущей витрины, а значение после комиссии предполагает продажу каждого лота по текущей ставке. Денежный результат модели остаётся до комиссии и сбора за выставление; цены вводятся в тех же единицах, что и цена лота. Настройки сохраняются только в этом браузере.</p>' +
     '<div class="table-wrap"><table class="data-table auction-cycle-table">' +
-      '<thead><tr><th>Предмет</th><th>Ушло*</th><th>Сейчас</th><th>Начальный запас</th>' +
+      '<thead><tr><th>Предмет</th><th>Ушло*</th><th>Сейчас</th><th>Сумма активных цен</th><th>После комиссии</th><th>Начальный запас</th>' +
         '<th>Закупка / шт.</th><th>Докупить</th><th>Расходы</th><th>Поступления</th><th>Остаток по модели</th></tr></thead>' +
       '<tbody>' + rows + '</tbody></table></div>' +
     '<p class="auction-cycle-footnote">* Исчезновение объявления не подтверждает покупку: лот мог быть отменён или истечь. Поступления — сумма цены целых лотов, без умножения на количество. Не включены комиссии, сборы за размещение и другие расходы.</p>' +
@@ -340,13 +342,21 @@ function renderAuctionProfile(section, login) {
         ' исчезнувших лотов · комиссия ' + numberText(commissionPercent) +
         '% по последней известной ставке (удержано ' + numberText(stats.estimated_sales_commission) +
         ') · если куплены; без сбора за выставление';
+  const activeValueNote = !commissionKnown
+    ? "Комиссия не вычитается: её ставка неизвестна"
+    : "Условная сумма при продаже всех активных лотов после комиссии " +
+      numberText(commissionPercent) + "%; это не подтверждённая выручка";
   return '<section class="profile-section">' +
     '<div class="section-heading"><span class="section-icon">⚖</span><div><h3>Аукцион</h3>' +
       '<p>Объявления, выставленные этим игроком</p></div></div>' +
-    '<div class="mini-metrics">' +
+    '<div class="mini-metrics auction-profile-metrics">' +
       metric("Активных лотов", numberText(stats.active_lots ?? 0)) +
-      metric("Всего известно", numberText(stats.known_lots ?? 0)) +
-      metric("Условная выручка после комиссии", revenueValue, revenueNote) +
+      metric("Единиц выставлено", numberText(stats.active_quantity ?? 0)) +
+      metric("Сумма цен витрины", numberText(stats.active_asking_value ?? 0)) +
+      metric("После комиссии при продаже", stats.active_net_asking_value == null ? "—" : numberText(stats.active_net_asking_value), activeValueNote) +
+      metric("Средняя цена / шт.", numberText(stats.active_average_unit_price)) +
+      metric("Всего известных лотов", numberText(stats.known_lots ?? 0)) +
+      metric("Условная выручка исчезнувших", revenueValue, revenueNote) +
     '</div>' +
     renderAuctionTradeCalculator(section, login) +
     table([
