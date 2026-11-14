@@ -231,6 +231,15 @@ class BaseModule(ABC):
         # fields scoped to the authenticated transport session.
         return {"available": False, "stats": {}, "observations": [], "events": []}
 
+    def guild_member_metrics(self, logins: set[str]) -> dict[str, dict[str, int]]:
+        """Return per-login counters used by the cross-module guild ranking.
+
+        Implementations must aggregate only their own database and return a
+        compact mapping keyed by normalized player login. The default keeps
+        modules without a supported guild metric out of the aggregation.
+        """
+        return {}
+
     async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
         """Return module-specific relational data for the uniform web view."""
         return {"kind": self.module_id}
