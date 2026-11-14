@@ -129,6 +129,51 @@ class GuildsModuleTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_detail_cursor_advances_between_poll_cycles(self):
+        guild_rows = [
+            {"id": guild_id, "name": f"Guild {guild_id}", "count": 0}
+            for guild_id in range(1, 6)
+        ]
+        detail_ids = []
+
+        def responder(path, params):
+            if path == "/api/guilds":
+                return {"ok": True, "guilds": guild_rows}
+            if path == "/api/guilds/war/board":
+                return {"ok": True, "contracts": []}
+            if path == "/api/guilds/guild":
+                guild_id = int(params["id"])
+                detail_ids.append(guild_id)
+                return {
+                    "ok": True,
+                    "guild": {"id": guild_id, "name": f"Guild {guild_id}", "count": 0},
+                    "members": [],
+                }
+            raise AssertionError(f"Unexpected endpoint: {path}")
+
+        async def run():
+            ctx, _ = self.context(responder)
+            module = GuildsModule(ctx)
+            module.detail_batch_size = 2
+            await module.initialize()
+
+            # Three cycles must visit all five guilds (1,2 -> 3,4 -> 5,1).
+            for _ in range(3):
+                await module.collect_once()
+
+            self.assertEqual(set(detail_ids), {1, 2, 3, 4, 5})
+            self.assertEqual(detail_ids[:4], [1, 2, 3, 4])
+            self.assertEqual(module.meta_get("detail_cursor"), "1")
+            self.assertEqual(
+                module.db.db.execute(
+                    "SELECT COUNT(*) FROM guild_observations"
+                ).fetchone()[0],
+                5,
+            )
+            await module.close()
+
+        asyncio.run(run())
+
     def test_incomplete_roster_does_not_infer_departure(self):
         async def run():
             ctx, _ = self.context(lambda *_: {})
