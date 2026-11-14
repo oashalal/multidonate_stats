@@ -24,8 +24,8 @@ function loadAuctionRenderer() {
     dateText: value => String(value ?? ""),
   };
   vm.createContext(sandbox);
-  vm.runInContext(source + "\nwindow.__testRenderAuctionItemProfile = renderAuctionItemProfile;", sandbox, { filename: "auction-items.js" });
-  return { ...sandbox.window.auctionItemStats, renderProfile: sandbox.window.__testRenderAuctionItemProfile };
+  vm.runInContext(source + "\nwindow.__testRenderAuctionItemProfile = renderAuctionItemProfile;\nwindow.__testAuctionLineChart = auctionLineChart;", sandbox, { filename: "auction-items.js" });
+  return { ...sandbox.window.auctionItemStats, renderProfile: sandbox.window.__testRenderAuctionItemProfile, renderLineChart: sandbox.window.__testAuctionLineChart };
 }
 
 test("seller revenue ranking stays hidden while auction market sections render", () => {
@@ -177,4 +177,42 @@ test("selected item profile shows per-enhancement current price detail", () => {
   assert.ok(html.includes("Средняя цена за штуку"), html);
   assert.ok(html.includes("Лоты по уровню заточки"), html);
   assert.ok(html.includes("40–60"), html);
+});
+
+
+test("auction chart positions points by elapsed time and shows five evenly spaced time labels", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.renderLineChart([
+    { observed_at: "2026-11-14T10:09:00Z", value: 90 },
+    { observed_at: "2026-11-14T10:01:00Z", value: 20 },
+    { observed_at: "2026-11-14T10:00:00Z", value: 10 },
+  ], "value", "Цена", "");
+
+  const markers = [...html.matchAll(/data-chart-index="([0-9]+)" data-chart-x="([^"]+)"/g)];
+  assert.equal(markers.length, 3, html);
+  assert.deepEqual(markers.map(match => Number(match[1])), [0, 1, 2]);
+  const x = markers.map(match => Number(match[2]));
+  assert.ok(Math.abs(x[0] - 82) < 0.01, JSON.stringify(x));
+  assert.ok(Math.abs(x[1] - (82 + 894 / 9)) < 0.01, JSON.stringify(x));
+  assert.ok(Math.abs(x[2] - 976) < 0.01, JSON.stringify(x));
+  assert.ok(x[1] < 250, "точка через минуту должна быть близко к началу девятиминутного интервала");
+
+  const ticks = [...html.matchAll(/data-chart-time-tick="1" data-chart-time="([^"]+)" data-chart-x="([^"]+)"/g)];
+  assert.equal(ticks.length, 5, html);
+  const timestamps = ticks.map(match => Date.parse(match[1]));
+  const intervals = timestamps.slice(1).map((value, index) => value - timestamps[index]);
+  assert.ok(intervals.every(value => value === intervals[0]), JSON.stringify(intervals));
+  assert.deepEqual(ticks.map(match => Number(match[2])), [82, 305.5, 529, 752.5, 976]);
+});
+
+test("auction chart keeps duplicate timestamps at the same horizontal coordinate", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.renderLineChart([
+    { observed_at: "2026-11-14T10:00:00Z", value: 12 },
+    { observed_at: "2026-11-14T10:00:00Z", value: 18 },
+  ], "value", "Цена", "");
+  const markers = [...html.matchAll(/data-chart-index="([0-9]+)" data-chart-x="([^"]+)"/g)];
+  assert.equal(markers.length, 2);
+  assert.equal(Number(markers[0][2]), Number(markers[1][2]));
+  assert.equal((html.match(/data-chart-time-tick="1"/g) || []).length, 5);
 });
