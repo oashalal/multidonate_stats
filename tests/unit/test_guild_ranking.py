@@ -1,0 +1,182 @@
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from app.core.config import settings
+from app.core.database import CoreDatabase
+from app.core.module import ModuleContext
+from app.core.utils import utc_now
+from app.modules.auction.module import AuctionModule
+from app.modules.chat.module import ChatModule
+from app.modules.guilds.module import GuildsModule
+from app.modules.mine.module import MineModule
+from app.web.api import _guild_ranking
+
+
+class FakeRegistry:
+    def __init__(self, modules):
+        self.modules = modules
+
+    def get(self, module_id):
+        return self.modules.get(module_id)
+
+
+class GuildRankingIntegrationTests(unittest.TestCase):
+    def test_ranking_aggregates_member_metrics_without_cross_database_joins(self):
+        async def run():
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                core = CoreDatabase(root / "core.sqlite3")
+                await core.open()
+                context = ModuleContext(
+                    api=None,
+                    core_db=core,
+                    data_dir=root / "modules",
+                )
+                modules = {
+                    "guilds": GuildsModule(context),
+                    "auction": AuctionModule(context),
+                    "mine": MineModule(context),
+                    "chat": ChatModule(context),
+                }
+                try:
+                    for module in modules.values():
+                        await module.initialize()
+                        module.enabled = True
+
+                    now = utc_now()
+                    await core.add_players(
+                        ["alice", "bob", "carol"], "test", record_activity=False
+                    )
+                    await core.record_player_activity(
+                        [
+                            ("alice", "2026-11-14T10:00:00+00:00"),
+                            ("alice", "2026-11-14T10:30:00+00:00"),
+                            ("bob", "2026-11-14T10:30:00+00:00"),
+                            ("carol", "2026-11-14T11:00:00+00:00"),
+                            ("carol", "2026-11-14T11:30:00+00:00"),
+                        ],
+                        "chat",
+                        kind="interaction",
+                    )
+
+                    guild_db = modules["guilds"].db.db
+                    for guild_id, name, level, xp in (
+                        ("1", "Alpha", 8, 12000),
+                        ("2", "Beta", 5, 6000),
+                    ):
+                        guild_db.execute(
+                            """INSERT INTO guilds(
+                                   guild_id,name,level,xp,is_listed,first_seen_at,last_seen_at
+                               ) VALUES(?,?,?,?,1,?,?)""",
+                            (guild_id, name, level, xp, now, now),
+                        )
+                    for guild_id, login in (
+                        ("1", "alice"), ("1", "bob"),
+                        ("2", "bob"), ("2", "carol"),
+                    ):
+                        guild_db.execute(
+                            """INSERT INTO guild_memberships(
+                                   guild_id,login,role,first_seen_at,last_seen_at,
+                                   last_observed_at,active
+                               ) VALUES(?,?, 'member',?,?,?,1)""",
+                            (guild_id, login, now, now, now),
+                        )
+                    guild_db.commit()
+
+                    auction_db = modules["auction"].db.db
+                    for lot_id, seller in (
+                        ("a1", "alice"), ("a2", "alice"), ("b1", "bob"),
+                    ):
+                        auction_db.execute(
+                            """INSERT INTO auction_lots_current(
+                                   lot_id,seller_login,payload_json,first_seen_at,last_seen_at,
+                                   seen_count,active
+                               ) VALUES(?,?, '{}',?,?,1,1)""",
+                            (lot_id, seller, now, now),
+                        )
+                    auction_db.commit()
+
+                    mine_db = modules["mine"].db.db
+                    for floor, cell, login in (
+                        ("floor-a", "1", "alice"),
+                        ("floor-a", "2", "alice"),
+                        ("floor-a", "3", "bob"),
+                        ("floor-b", "4", "carol"),
+                    ):
+                        mine_db.execute(
+                            """INSERT INTO mine_cell_contributions(
+                                   context,floor_key,cell_index,login,first_seen_at,last_seen_at
+                               ) VALUES(?,?,?,?,?,?)""",
+                            (settings.mine_context, floor, cell, login, now, now),
+                        )
+                    for login, level in (("alice", 8), ("carol", 10)):
+                        mine_db.execute(
+                            """INSERT INTO mine_player_profiles(
+                                   login,level,public_json,first_seen_at,last_seen_at
+                               ) VALUES(?,?, '{}',?,?)""",
+                            (login, level, now, now),
+                        )
+                    mine_db.commit()
+
+                    chat_db = modules["chat"].db.db
+                    for message_id, sender in (
+                        ("m1", "alice"), ("m2", "alice"), ("m3", "bob"),
+                        ("m4", "carol"), ("m5", "carol"),
+                    ):
+                        chat_db.execute(
+                            """INSERT INTO chat_messages(
+                                   room,message_id,sender_login,message_text,received_at
+                               ) VALUES('city',?,?, 'hello',?)""",
+                            (message_id, sender, now),
+                        )
+                    chat_db.commit()
+
+                    request = SimpleNamespace(
+                        app=SimpleNamespace(
+                            state=SimpleNamespace(
+                                core_db=core,
+                                module_registry=FakeRegistry(modules),
+                            )
+                        )
+                    )
+                    result = _guild_ranking(request, modules["guilds"])
+                    rows = {row["guild_id"]: row for row in result["items"]}
+
+                    self.assertEqual(result["sources"], {
+                        "activity": True, "auction": True, "mine": True, "chat": True,
+                    })
+                    self.assertEqual(rows["1"]["activity_windows"], 3)
+                    self.assertEqual(rows["1"]["active_lots"], 3)
+                    self.assertEqual(rows["1"]["mine_cells"], 3)
+                    self.assertEqual(rows["1"]["chat_messages"], 3)
+                    self.assertEqual(rows["1"]["total_player_levels"], 8)
+                    self.assertEqual(rows["1"]["players_with_level"], 1)
+                    self.assertEqual(rows["1"]["guild_level"], 8)
+                    self.assertEqual(rows["1"]["guild_xp"], 12000)
+
+                    self.assertEqual(rows["2"]["activity_windows"], 3)
+                    self.assertEqual(rows["2"]["active_lots"], 1)
+                    self.assertEqual(rows["2"]["mine_cells"], 1)
+                    self.assertEqual(rows["2"]["chat_messages"], 3)
+                    self.assertEqual(rows["2"]["total_player_levels"], 10)
+                    self.assertEqual(rows["2"]["players_with_level"], 1)
+
+                    modules["auction"].enabled = False
+                    without_auction = _guild_ranking(request, modules["guilds"])
+                    self.assertFalse(without_auction["sources"]["auction"])
+                    self.assertIsNone(without_auction["items"][0]["active_lots"])
+                finally:
+                    for module in reversed(list(modules.values())):
+                        await module.close()
+                    await core.close()
+
+        asyncio.run(run())
+
+
+if __name__ == "__main__":
+    unittest.main()
