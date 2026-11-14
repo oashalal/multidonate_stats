@@ -354,6 +354,37 @@ class CoreDatabase:
             self._record_activity(login, source, kind, observed_at)
         self.db.commit()
 
+    def get_activity_windows_for_logins(self, logins: Iterable[str]) -> dict[str, int]:
+        """Count distinct all-time 30-minute activity windows for the supplied players.
+
+        This matches the active_windows measure used by the public activity
+        ranking. Multiple sources in the same player/window count only once.
+        """
+        normalized = sorted({
+            login for raw in logins if (login := valid_login(raw))
+        })
+        result: dict[str, int] = {}
+        # Stay below SQLite's conservative bind-parameter limit while still
+        # reducing a large roster to a small number of indexed grouped queries.
+        batch_size = 400
+        for offset in range(0, len(normalized), batch_size):
+            batch = normalized[offset:offset + batch_size]
+            placeholders = ",".join("?" for _ in batch)
+            rows = self.db.execute(
+                f"""
+                SELECT login, COUNT(DISTINCT bucket_start) AS active_windows
+                FROM player_activity
+                WHERE login IN ({placeholders})
+                GROUP BY login
+                """,
+                batch,
+            ).fetchall()
+            result.update({
+                str(row["login"]).casefold(): int(row["active_windows"] or 0)
+                for row in rows
+            })
+        return result
+
     async def get_player_activity(self, login: str, limit: int = 200) -> dict[str, Any]:
         normalized = valid_login(login)
         if not normalized:
