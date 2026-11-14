@@ -60,6 +60,7 @@ class AuctionModule(BaseModule):
                 active INTEGER NOT NULL DEFAULT 1
             );
             CREATE INDEX IF NOT EXISTS idx_auction_lots_seller ON auction_lots_current(seller_login);
+            CREATE INDEX IF NOT EXISTS idx_auction_lots_seller_active ON auction_lots_current(seller_login,active);
             CREATE INDEX IF NOT EXISTS idx_auction_lots_item ON auction_lots_current(item_id);
             CREATE INDEX IF NOT EXISTS idx_auction_lots_price ON auction_lots_current(price);
             CREATE TABLE IF NOT EXISTS auction_lot_observations (
@@ -1570,6 +1571,30 @@ class AuctionModule(BaseModule):
             "commission_percent": commission_percent,
             "players": players[:self.THEORETICAL_REVENUE_LIMIT],
         }
+
+    def guild_member_metrics(self, logins: set[str]) -> dict[str, dict[str, int]]:
+        """Count each guild member's currently active auction lots."""
+        normalized = sorted({
+            login for raw in logins if (login := valid_login(raw))
+        })
+        result: dict[str, dict[str, int]] = {}
+        batch_size = 400
+        for offset in range(0, len(normalized), batch_size):
+            batch = normalized[offset:offset + batch_size]
+            placeholders = ",".join("?" for _ in batch)
+            rows = self.db.db.execute(
+                f"""
+                SELECT seller_login AS login, COUNT(*) AS active_lots
+                FROM auction_lots_current
+                WHERE active=1 AND seller_login IN ({placeholders})
+                GROUP BY seller_login
+                """,
+                batch,
+            ).fetchall()
+            for row in rows:
+                login = str(row["login"]).casefold()
+                result[login] = {"active_lots": int(row["active_lots"] or 0)}
+        return result
 
     async def player_profile(self, login: str) -> dict[str, Any]:
         normalized = valid_login(login)
