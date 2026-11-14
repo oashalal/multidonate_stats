@@ -1,0 +1,179 @@
+"""Tests for market-wide auction analytics and backwards-compatible storage."""
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.core.database import CoreDatabase
+from app.core.module import ModuleContext
+from app.modules.auction.module import AuctionModule
+
+
+def lot(lot_id: str, item_id: str, price: int, quantity: int = 1, seller: str = "alice"):
+    return {
+        "id": lot_id,
+        "i": item_id,
+        "n": quantity,
+        "p": price,
+        "en": 0,
+        "s": seller,
+    }
+
+
+def run_with_module(coro_factory):
+    async def runner():
+        temp = tempfile.TemporaryDirectory()
+        root = Path(temp.name)
+        core = CoreDatabase(root / "core.sqlite3")
+        await core.open()
+        auction = AuctionModule(ModuleContext(api=None, core_db=core, data_dir=root / "modules"))
+        await auction.initialize()
+        try:
+            return await coro_factory(auction)
+        finally:
+            await auction.close()
+            await core.close()
+            temp.cleanup()
+    return asyncio.run(runner())
+
+
+class AuctionAnalyticsTests(unittest.TestCase):
+    def test_market_snapshot_calculates_weighted_mean_median_and_distribution(self):
+        async def scenario(auction):
+            await auction._ingest_auction({
+                "items": {
+                    "sword": {"name": "Меч", "slot": "weapon", "rarity": "rare"},
+                },
+                "lots": [
+                    lot("s1", "sword", 200, quantity=2, seller="alice"),
+                    lot("s2", "sword", 90, quantity=1, seller="bob"),
+                ],
+            })
+            analytics = auction._market_analytics()
+            return analytics
+
+        analytics = run_with_module(scenario)
+        current = analytics["current"]
+        self.assertEqual(current["active_lots"], 2)
+        self.assertEqual(current["total_quantity"], 3)
+        self.assertEqual(current["priced_lots"], 2)
+        self.assertEqual(current["gross_asking_value"], 290)
+        self.assertEqual(current["active_sellers"], 2)
+        self.assertEqual(current["active_items"], 1)
+        self.assertEqual(current["average_unit_price"], 96.67)
+        self.assertEqual(current["median_unit_price"], 95)
+        self.assertEqual(analytics["slots"][0]["key"], "weapon")
+        self.assertEqual(analytics["slots"][0]["active_lots"], 2)
+        self.assertEqual(analytics["top_items"][0]["item_id"], "sword")
+        self.assertEqual(analytics["history_point_count"], 1)
+        self.assertEqual(analytics["history"][0]["active_lots"], 2)
+
+    def test_unchanged_market_updates_seen_count_without_flooding_history(self):
+        async def scenario(auction):
+            payload = {"lots": [lot("s1", "sword", 200, quantity=2)]}
+            await auction._ingest_auction(payload)
+            await auction._ingest_auction(payload)
+            row = auction.db.db.execute(
+                "SELECT seen_count FROM auction_market_samples ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            count = auction.db.db.execute(
+                "SELECT COUNT(*) FROM auction_market_samples"
+            ).fetchone()[0]
+            return row["seen_count"], count
+
+        seen_count, sample_count = run_with_module(scenario)
+        self.assertEqual(seen_count, 2)
+        self.assertEqual(sample_count, 1)
+
+    def test_item_search_sorts_and_pages_without_changing_total(self):
+        async def scenario(auction):
+            await auction._ingest_auction({
+                "items": {
+                    "z_item": {"name": "Щит", "slot": "shield"},
+                    "a_item": {"name": "Арбалет", "slot": "weapon"},
+                    "m_item": {"name": "Меч", "slot": "weapon"},
+                },
+                "lots": [
+                    lot("z", "z_item", 100),
+                    lot("a", "a_item", 200),
+                    lot("m", "m_item", 300),
+                ],
+            })
+            page = await auction.search_items("", limit=1, sort="name", offset=1)
+            return page
+
+        page = run_with_module(scenario)
+        self.assertEqual(page["total"], 3)
+        self.assertEqual(page["offset"], 1)
+        self.assertEqual(page["sort"], "name")
+        self.assertEqual(len(page["items"]), 1)
+        self.assertEqual(page["items"][0]["item_id"], "m_item")
+
+    def test_profile_exposes_current_asking_value_after_per_lot_commission(self):
+        async def scenario(auction):
+            await auction._ingest_auction({
+                "cfg": {"com": 10},
+                "lots": [
+                    lot("active", "sword", 120, quantity=2),
+                    lot("disappeared", "sword", 99, quantity=1),
+                ],
+            })
+            await auction._ingest_auction({
+                "lots": [lot("active", "sword", 120, quantity=2)],
+            })
+            return await auction.player_profile("alice")
+
+        profile = run_with_module(scenario)
+        stats = profile["stats"]
+        self.assertEqual(stats["active_lots"], 1)
+        self.assertEqual(stats["active_quantity"], 2)
+        self.assertEqual(stats["active_asking_value"], 120)
+        self.assertEqual(stats["active_sales_commission"], 12)
+        self.assertEqual(stats["active_net_asking_value"], 108)
+        self.assertEqual(stats["active_average_unit_price"], 60)
+        self.assertEqual(stats["disappeared_lots"], 1)
+        self.assertEqual(profile["trade_items"][0]["active_asking_value"], 120)
+        self.assertEqual(profile["trade_items"][0]["active_net_asking_value"], 108)
+
+    def test_reinitialization_preserves_existing_auction_history_rows(self):
+        async def scenario(auction):
+            await auction._ingest_auction({"lots": [lot("s1", "sword", 100)]})
+            before = {
+                "lots": auction.db.db.execute(
+                    "SELECT COUNT(*) FROM auction_lots_current"
+                ).fetchone()[0],
+                "observations": auction.db.db.execute(
+                    "SELECT COUNT(*) FROM auction_lot_observations"
+                ).fetchone()[0],
+                "item_samples": auction.db.db.execute(
+                    "SELECT COUNT(*) FROM auction_item_samples"
+                ).fetchone()[0],
+                "market_samples": auction.db.db.execute(
+                    "SELECT COUNT(*) FROM auction_market_samples"
+                ).fetchone()[0],
+            }
+            await auction.on_initialize()
+            after = {
+                "lots": auction.db.db.execute(
+                    "SELECT COUNT(*) FROM auction_lots_current"
+                ).fetchone()[0],
+                "observations": auction.db.db.execute(
+                    "SELECT COUNT(*) FROM auction_lot_observations"
+                ).fetchone()[0],
+                "item_samples": auction.db.db.execute(
+                    "SELECT COUNT(*) FROM auction_item_samples"
+                ).fetchone()[0],
+                "market_samples": auction.db.db.execute(
+                    "SELECT COUNT(*) FROM auction_market_samples"
+                ).fetchone()[0],
+            }
+            return before, after
+
+        before, after = run_with_module(scenario)
+        self.assertEqual(after, before)
+
+
+if __name__ == "__main__":
+    unittest.main()

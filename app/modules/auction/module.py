@@ -604,7 +604,7 @@ class AuctionModule(BaseModule):
         def add_group(groups: dict[str, dict[str, Any]], key: str) -> dict[str, Any]:
             group = groups.setdefault(key, {
                 "key": key, "active_lots": 0, "total_quantity": 0,
-                "gross_asking_value": 0.0, "priced_lots": 0,
+                "gross_asking_value": 0.0, "priced_lots": 0, "priced_quantity": 0,
             })
             group["active_lots"] += 1
             return group
@@ -651,6 +651,7 @@ class AuctionModule(BaseModule):
             for group in (slot_group, rarity_group):
                 group["gross_asking_value"] += numeric_price
                 group["priced_lots"] += 1
+                group["priced_quantity"] += quantity
             item_group["gross_asking_value"] += numeric_price
             item_group["priced_quantity"] += quantity
             item_group["priced_lots"] += 1
@@ -675,10 +676,10 @@ class AuctionModule(BaseModule):
             for group in groups.values():
                 row_data = dict(group)
                 row_data["gross_asking_value"] = round(float(row_data["gross_asking_value"]), 2)
-                quantity = int(row_data["total_quantity"])
+                priced_quantity = int(row_data["priced_quantity"])
                 row_data["average_unit_price"] = (
-                    round(row_data["gross_asking_value"] / quantity, 2)
-                    if row_data["priced_lots"] and quantity else None
+                    round(row_data["gross_asking_value"] / priced_quantity, 2)
+                    if row_data["priced_lots"] and priced_quantity else None
                 )
                 result.append(row_data)
             result.sort(key=lambda group: (-group["active_lots"], str(group["key"]).casefold()))
@@ -790,15 +791,16 @@ class AuctionModule(BaseModule):
             (safe_limit,),
         ).fetchall()
         history = [dict(row) for row in reversed(rows)]
-        current = self._current_market_metrics()
-        current.pop("slots", None)
-        current.pop("rarities", None)
-        current.pop("top_items", None)
+        metrics = self._current_market_metrics()
+        current = {
+            key: value for key, value in metrics.items()
+            if key not in {"slots", "rarities", "top_items"}
+        }
         return {
             "current": current,
-            "slots": self._current_market_metrics()["slots"],
-            "rarities": self._current_market_metrics()["rarities"],
-            "top_items": self._current_market_metrics()["top_items"],
+            "slots": metrics["slots"],
+            "rarities": metrics["rarities"],
+            "top_items": metrics["top_items"],
             "history": history,
             "history_point_count": total_points,
             "history_truncated": total_points > len(history),
