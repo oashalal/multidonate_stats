@@ -188,14 +188,14 @@ test("auction chart positions points by elapsed time and shows five evenly space
     { observed_at: "2026-11-14T10:00:00Z", value: 10 },
   ], "value", "Цена", "");
 
-  const pointsMatch = html.match(/data-chart-points="([^"]+)"/);
-  assert.ok(pointsMatch, html);
-  const points = JSON.parse(pointsMatch[1]);
-  assert.equal(points.length, 3);
-  assert.ok(Math.abs(points[0].x - 82) < 0.01, JSON.stringify(points));
-  assert.ok(Math.abs(points[1].x - (82 + 894 / 9)) < 0.01, JSON.stringify(points));
-  assert.ok(Math.abs(points[2].x - 976) < 0.01, JSON.stringify(points));
-  assert.ok(points[1].x < 250, "точка через минуту должна быть близко к началу девятиминутного интервала");
+  const markers = [...html.matchAll(/data-chart-index="(\\d+)" data-chart-x="([^"]+)"/g)];
+  assert.equal(markers.length, 3, html);
+  assert.deepEqual(markers.map(match => Number(match[1])), [0, 1, 2]);
+  const x = markers.map(match => Number(match[2]));
+  assert.ok(Math.abs(x[0] - 82) < 0.01, JSON.stringify(x));
+  assert.ok(Math.abs(x[1] - (82 + 894 / 9)) < 0.01, JSON.stringify(x));
+  assert.ok(Math.abs(x[2] - 976) < 0.01, JSON.stringify(x));
+  assert.ok(x[1] < 250, "точка через минуту должна быть близко к началу девятиминутного интервала");
 
   const ticks = [...html.matchAll(/data-chart-time-tick="1" data-chart-time="([^"]+)" data-chart-x="([^"]+)"/g)];
   assert.equal(ticks.length, 5, html);
@@ -211,7 +211,8 @@ test("auction chart keeps duplicate timestamps at the same horizontal coordinate
     { observed_at: "2026-11-14T10:00:00Z", value: 12 },
     { observed_at: "2026-11-14T10:00:00Z", value: 18 },
   ], "value", "Цена", "");
-  const points = JSON.parse(html.match(/data-chart-points="([^"]+)"/)[1]);
-  assert.equal(points[0].x, points[1].x);
+  const markers = [...html.matchAll(/data-chart-index="(\\d+)" data-chart-x="([^"]+)"/g)];
+  assert.equal(markers.length, 2);
+  assert.equal(Number(markers[0][2]), Number(markers[1][2]));
   assert.equal((html.match(/data-chart-time-tick="1"/g) || []).length, 5);
 });
