@@ -1163,7 +1163,7 @@ function renderGuildRanking(ranking) {
         <table class="data-table guild-ranking-table">
           <thead><tr>
             <th scope="col">Гильдия</th><th scope="col">Уровень</th><th scope="col">Опыт</th>
-            <th scope="col">Состав</th><th scope="col">Активность · 30 мин</th>
+            <th scope="col">Состав</th><th scope="col">Интервалы активности Σ</th>
             <th scope="col">Активные лоты</th><th scope="col">Ячейки шахты</th>
             <th scope="col">Сообщения</th><th scope="col">Уровни игроков Σ</th>
           </tr></thead>
