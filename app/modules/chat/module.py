@@ -882,6 +882,30 @@ class ChatModule(BaseModule):
             "recent_messages": [dict(row) for row in recent],
         }
 
+    def guild_member_metrics(self, logins: set[str]) -> dict[str, dict[str, int]]:
+        """Count retained public chat messages sent by each supplied member."""
+        normalized = sorted({
+            login for raw in logins if (login := valid_login(raw))
+        })
+        result: dict[str, dict[str, int]] = {}
+        batch_size = 400
+        for offset in range(0, len(normalized), batch_size):
+            batch = normalized[offset:offset + batch_size]
+            placeholders = ",".join("?" for _ in batch)
+            rows = self.db.db.execute(
+                f"""
+                SELECT sender_login AS login, COUNT(*) AS chat_messages
+                FROM chat_messages
+                WHERE sender_login IN ({placeholders})
+                GROUP BY sender_login
+                """,
+                batch,
+            ).fetchall()
+            for row in rows:
+                login = str(row["login"]).casefold()
+                result[login] = {"chat_messages": int(row["chat_messages"] or 0)}
+        return result
+
     async def player_profile(self, login: str) -> dict[str, Any]:
         normalized = valid_login(login)
         if not normalized:

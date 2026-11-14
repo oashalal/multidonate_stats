@@ -25,6 +25,67 @@ def _login_or_404(login: str) -> str:
     return normalized
 
 
+def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
+    """Combine compact per-login aggregates through module-owned read interfaces."""
+    groups = guild_module.ranking_memberships()
+    logins = {login for guild in groups for login in guild["members"]}
+    core_activity = request.app.state.core_db.get_activity_windows_for_logins(logins)
+    registry = request.app.state.module_registry
+
+    def source_metrics(module_id: str):
+        source = registry.get(module_id)
+        if source is None or not source.enabled:
+            return None
+        try:
+            return source.guild_member_metrics(logins)
+        except Exception as exc:  # noqa: BLE001 - one metric must not hide the ranking
+            log.error("Рейтинг гильдий: источник %s недоступен (%s)", module_id, type(exc).__name__)
+            return None
+
+    auction_metrics = source_metrics("auction")
+    mine_metrics = source_metrics("mine")
+    chat_metrics = source_metrics("chat")
+
+    def member_sum(metrics, members: list[str], key: str):
+        if metrics is None:
+            return None
+        return sum(int(metrics.get(login, {}).get(key, 0) or 0) for login in members)
+
+    items = []
+    for guild in groups:
+        members = guild["members"]
+        known_levels = [
+            metrics["player_level"]
+            for login in members
+            if mine_metrics is not None
+            and (metrics := mine_metrics.get(login))
+            and metrics.get("player_level") is not None
+        ]
+        items.append({
+            "guild_id": guild["guild_id"],
+            "name": guild["name"],
+            "tag": guild["tag"],
+            "guild_level": guild["guild_level"],
+            "guild_xp": guild["guild_xp"],
+            "member_count": len(members),
+            "activity_windows": sum(core_activity.get(login, 0) for login in members),
+            "active_lots": member_sum(auction_metrics, members, "active_lots"),
+            "mine_cells": member_sum(mine_metrics, members, "mine_cells"),
+            "chat_messages": member_sum(chat_metrics, members, "chat_messages"),
+            "total_player_levels": sum(known_levels) if known_levels else None,
+            "players_with_level": len(known_levels),
+        })
+    return {
+        "items": items,
+        "sources": {
+            "activity": True,
+            "auction": auction_metrics is not None,
+            "mine": mine_metrics is not None,
+            "chat": chat_metrics is not None,
+        },
+    }
+
+
 @router.get("/status")
 async def status(request: Request):
     """Liveness plus a coarse collector health summary (no session or player data)."""
@@ -65,7 +126,10 @@ async def module_normalized(
         except (ZoneInfoNotFoundError, ValueError):
             raise HTTPException(400, "Некорректный часовой пояс") from None
         return await module.normalized_view(limit, timezone_name=tz)
-    return await module.normalized_view(limit)
+    data = await module.normalized_view(limit)
+    if module_id == "guilds":
+        data["ranking"] = _guild_ranking(request, module)
+    return data
 
 
 @router.get("/modules/chat/words")

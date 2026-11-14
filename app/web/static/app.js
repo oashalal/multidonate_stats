@@ -1107,6 +1107,120 @@ async function loadActivity() {
   }
 }
 
+function guildRankingRow(row, index) {
+  const levels = row.total_player_levels == null
+    ? "—"
+    : `${numberText(row.total_player_levels)}<small class="cell-sub">${numberText(row.players_with_level)} с известным уровнем</small>`;
+  const tag = row.tag ? ` <span class="muted">[${escapeHtml(row.tag)}]</span>` : "";
+  return `<tr>
+    <td><strong>${escapeHtml(row.name || row.guild_id)}</strong>${tag}</td>
+    <td>${numberText(row.guild_level)}</td>
+    <td>${numberText(row.guild_xp)}</td>
+    <td>${numberText(row.member_count)}</td>
+    <td>${numberText(row.activity_windows)}</td>
+    <td>${numberText(row.active_lots)}</td>
+    <td>${numberText(row.mine_cells)}</td>
+    <td>${numberText(row.chat_messages)}</td>
+    <td>${levels}</td>
+  </tr>`;
+}
+
+function renderGuildRanking(ranking) {
+  const rows = Array.isArray(ranking?.items) ? ranking.items : [];
+  const sources = ranking?.sources || {};
+  const unavailable = [];
+  if (!sources.auction) unavailable.push("аукцион");
+  if (!sources.mine) unavailable.push("шахта и уровни персонажей");
+  if (!sources.chat) unavailable.push("чат");
+  const sourceNote = unavailable.length
+    ? `Нет данных: ${escapeHtml(unavailable.join(", "))} (соответствующие модули выключены или недоступны).`
+    : "Все источники доступны.";
+  const options = [
+    ["guild_xp", "Опыт гильдии"],
+    ["guild_level", "Уровень гильдии"],
+    ["activity_windows", "Суммарная активность участников"],
+    ["active_lots", "Активные лоты аукциона"],
+    ["mine_cells", "Участие в шахте · ячейки"],
+    ["chat_messages", "Сообщения в чате"],
+    ["total_player_levels", "Сумма уровней персонажей"],
+  ];
+  return `
+    <section class="panel content-panel guild-ranking-panel" data-guild-ranking>
+      <div class="panel-head">
+        <div><h2>Рейтинг гильдий</h2><p>Сводные показатели участников последнего известного состава</p></div>
+        <span class="count-chip">${numberText(rows.length)}</span>
+      </div>
+      <div class="guild-ranking-controls">
+        <label for="guild-ranking-sort">Сортировать по
+          <select id="guild-ranking-sort">
+            ${options.map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
+          </select>
+        </label>
+        <button type="button" class="guild-ranking-order" data-guild-ranking-order aria-label="Сортировка по убыванию">↓ По убыванию</button>
+        <span class="guild-ranking-count" data-guild-ranking-count aria-live="polite">${numberText(rows.length)} гильдий</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table guild-ranking-table">
+          <thead><tr>
+            <th scope="col">Гильдия</th><th scope="col">Уровень</th><th scope="col">Опыт</th>
+            <th scope="col">Состав</th><th scope="col">Интервалы активности Σ</th>
+            <th scope="col">Активные лоты</th><th scope="col">Ячейки шахты</th>
+            <th scope="col">Сообщения</th><th scope="col">Уровни игроков Σ</th>
+          </tr></thead>
+          <tbody data-guild-ranking-rows>
+            ${rows.length ? rows.map(guildRankingRow).join("") : '<tr><td colspan="9">Пока нет данных для рейтинга. Составы появятся после опроса карточек гильдий.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+      <p class="guild-ranking-note">Активность — уникальные получасовые интервалы по общей базе. Ячейки шахты — разные ячейки, где участник отмечен в данных добычи. Сообщения считаются по сохранённой истории чата. Сумма уровней включает только участников с известным публичным уровнем.</p>
+      <p class="guild-ranking-note" data-guild-ranking-sources>${sourceNote} Значение «—» означает, что показатель сейчас недоступен; ноль означает отсутствие найденных записей.</p>
+    </section>`;
+}
+
+function bindGuildRanking(root, ranking) {
+  const section = root.querySelector("[data-guild-ranking]");
+  if (!section) return;
+  const rows = Array.isArray(ranking?.items) ? ranking.items : [];
+  const select = section.querySelector("#guild-ranking-sort");
+  const orderButton = section.querySelector("[data-guild-ranking-order]");
+  const tbody = section.querySelector("[data-guild-ranking-rows]");
+  const count = section.querySelector("[data-guild-ranking-count]");
+  if (!select || !orderButton || !tbody) return;
+  let descending = true;
+
+  const render = () => {
+    const key = select.value;
+    const sorted = [...rows].sort((left, right) => {
+      const a = left[key], b = right[key];
+      const aMissing = a === null || a === undefined || !Number.isFinite(Number(a));
+      const bMissing = b === null || b === undefined || !Number.isFinite(Number(b));
+      if (aMissing !== bMissing) return aMissing ? 1 : -1;
+      if (!aMissing && Number(a) !== Number(b)) {
+        return (Number(a) - Number(b)) * (descending ? -1 : 1);
+      }
+      return String(left.name || left.guild_id).localeCompare(
+        String(right.name || right.guild_id), "ru",
+      );
+    });
+    tbody.innerHTML = sorted.length
+      ? sorted.map(guildRankingRow).join("")
+      : '<tr><td colspan="9">Пока нет данных для рейтинга. Составы появятся после опроса карточек гильдий.</td></tr>';
+    orderButton.textContent = descending ? "↓ По убыванию" : "↑ По возрастанию";
+    orderButton.setAttribute(
+      "aria-label",
+      descending ? "Сортировка по убыванию" : "Сортировка по возрастанию",
+    );
+    if (count) count.textContent = `${numberText(sorted.length)} гильдий`;
+  };
+
+  select.addEventListener("change", render);
+  orderButton.addEventListener("click", () => {
+    descending = !descending;
+    render();
+  });
+  render();
+}
+
 function renderGuilds(data) {
   const counts = data.counts || {};
   const guilds = Array.isArray(data.guilds) ? data.guilds : [];
@@ -1174,6 +1288,7 @@ function renderGuilds(data) {
       ${boardHead}
       ${contracts}
     </section>
+    ${renderGuildRanking(data.ranking)}
     <section class="panel content-panel">
       <div class="panel-head"><div><h2>История состава</h2><p>События выводятся из последовательных полных снимков</p></div></div>
       ${memberEvents}
@@ -1227,6 +1342,7 @@ async function loadModuleData(moduleId) {
     contentBox.innerHTML = html;
     if (moduleId === "auction") window.auctionItemStats.bind(contentBox);
     if (moduleId === "chat") bindChatWordSearch(contentBox);
+    if (moduleId === "guilds") bindGuildRanking(contentBox, data.ranking || {});
     if (moduleId === "mine") {
       contentBox.querySelectorAll("[data-mine-expand]").forEach(button => {
         button.addEventListener("click", () => {
