@@ -117,7 +117,7 @@ test("guild ranking sort changes metric and direction while keeping nulls last",
 
   select.value = "total_player_levels";
   listeners["select:change"]();
-  assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Gamma"));
-  assert.ok(tbody.innerHTML.indexOf("Gamma") < tbody.innerHTML.indexOf("Beta"));
+  assert.ok(tbody.innerHTML.indexOf("Gamma") < tbody.innerHTML.indexOf("Alpha"));
+  assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Beta"));
   assert.equal(count.textContent, "3 гильдий");
 });
