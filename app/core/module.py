@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,6 +29,25 @@ class ModuleContext:
     core_db: CoreDatabase
     data_dir: Path
     performance_metrics: CollectorPerformanceMetrics | None = None
+
+
+def measured_view(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Time an async read method of a module as ``<module_id>:<name>`` in the debug metrics.
+
+    Without metrics (tests, tools) the method runs unchanged. The measured methods must
+    not ``await`` anything that yields to other requests, otherwise their counters could
+    mix; overlapping measurements of the same method are skipped instead of mixed.
+    """
+
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(func)
+        async def wrapper(self: "BaseModule", *args: Any, **kwargs: Any) -> Any:
+            with self.measure_view(name):
+                return await func(self, *args, **kwargs)
+
+        return wrapper
+
+    return decorator
 
 
 class BaseModule(ABC):
@@ -84,6 +106,22 @@ class BaseModule(ABC):
             return False
         self.meta_set(key, version)
         return True
+
+    # --- диагностика производительности ---------------------------------------------
+    # Шаги видны только во вкладке «Производительность» закрытой debug-панели и не
+    # меняют поведение модуля: без метрик это пустые контекстные менеджеры.
+
+    def step(self, name: str) -> AbstractContextManager[None]:
+        """Measure a named step of the current cycle (wall time and its SQLite share)."""
+        metrics = self.ctx.performance_metrics
+        return metrics.step(name) if metrics is not None else nullcontext()
+
+    def measure_view(self, name: str) -> AbstractContextManager[None]:
+        """Measure one site read (for example ``normalized_view``) as ``<module_id>:<name>``."""
+        metrics = self.ctx.performance_metrics
+        if metrics is None:
+            return nullcontext()
+        return metrics.measure(f"{self.module_id}:{name}")
 
     async def prune(self) -> None:
         """Drop expired raw snapshots (retention is configured by SNAPSHOT_RETENTION_DAYS)."""
@@ -162,8 +200,10 @@ class BaseModule(ABC):
         return extract_logins(payload)
 
     async def save_snapshot(self, endpoint: str, payload: Any) -> None:
-        result = await self.db.save_snapshot(endpoint, payload)
-        await self.ctx.core_db.add_players(self.player_logins(payload), self.module_id)
+        with self.step("snapshot_db"):
+            result = await self.db.save_snapshot(endpoint, payload)
+        with self.step("snapshot_players"):
+            await self.ctx.core_db.add_players(self.player_logins(payload), self.module_id)
         self.log.debug("snapshot %s id=%s seen=%s", endpoint, result.get("id"), result.get("seen_count"))
 
     async def save_event(self, event_type: str, event_key: str, payload: Any, occurred_at: str | None = None) -> None:

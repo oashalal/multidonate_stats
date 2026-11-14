@@ -159,7 +159,9 @@
     const moduleRows = Object.entries(modules).map(([id, item]) => {
       const last = item.last || {};
       const phases = item.phases || {};
-      const pair = (name) => last.kind === "sse_event" && name === "http_ms" ? "— (SSE)" : `${fmt(last[name])} / ${fmt(phases[name]?.avg_ms)}`;
+      const pair = (name) => last.kind === "sse_event" && name === "http_ms" ? "— (SSE)"
+        : last.kind === "view" && name === "http_ms" ? "— (запрос сайта)"
+        : `${fmt(last[name])} / ${fmt(phases[name]?.avg_ms)}`;
       return [
         id, `${last.kind || "—"} · ${last.status || "—"}`,
         pair("http_ms"), pair("parse_ms"), pair("db_ms"), pair("processing_ms"),
@@ -171,6 +173,31 @@
       ["Модуль", "Тип / статус", "HTTP послед. / ср.", "JSON послед. / ср.", "SQLite послед. / ср.",
        "Python послед. / ср.", "Всего послед. / ср.", "P95 всего", "Макс. всего", "Циклов"],
       moduleRows
+    );
+
+    // Шаги внутри цикла/запроса: «всего» — полное время шага, «SQLite» — доля блокирующих операций БД.
+    const stepRows = [];
+    Object.entries(modules).forEach(([id, item]) => {
+      Object.entries(item.steps || {}).forEach(([name, step]) => {
+        const last = step.last;
+        const pairStep = (value, db) => `${fmt(value)} / ${fmt(db)}`;
+        stepRows.push({
+          sort: step.total_ms?.avg_ms ?? 0,
+          cells: [
+            id, name,
+            last ? pairStep(last.total_ms, last.db_ms) : "—",
+            pairStep(step.total_ms?.avg_ms, step.db_ms?.avg_ms),
+            fmt(step.total_ms?.p95_ms), fmt(step.total_ms?.max_ms),
+            number(step.calls_avg || 0), number(step.cycles || 0),
+          ],
+        });
+      });
+    });
+    stepRows.sort((a, b) => b.sort - a.sort);
+    $("#collector-steps").innerHTML = table(
+      ["Модуль", "Шаг", "Последний: всего / SQLite", "Среднее: всего / SQLite", "P95 всего", "Макс. всего",
+       "Вызовов за цикл", "Циклов с шагом"],
+      stepRows.map(row => row.cells)
     );
 
     const recentRows = (performance.recent_cycles || []).slice(0, 40).map(item => [
