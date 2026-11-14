@@ -17,7 +17,7 @@ function renderAuctionBreakdown(title, rows) {
     }).join("") + '</div></section>';
 }
 
-function renderAuctionMarketAnalytics(analytics, period = "all") {
+function renderAuctionMarketAnalytics(analytics, period = "all", metricKey = "median_unit_price") {
   const current = analytics.current || {};
   const history = Array.isArray(analytics.history) ? analytics.history : [];
   const filtered = window.activityChartUtils
@@ -26,6 +26,16 @@ function renderAuctionMarketAnalytics(analytics, period = "all") {
   const periods = [
     ["hour", "1 час"], ["day", "24 часа"], ["week", "7 дней"], ["all", "Всё время"],
   ];
+  const metrics = [
+    ["median_unit_price", "Медианная цена за штуку", ""],
+    ["average_unit_price", "Средняя цена за штуку", ""],
+    ["active_lots", "Активные лоты", " лотов"],
+    ["total_quantity", "Количество предметов", " шт."],
+    ["gross_asking_value", "Сумма цен витрины", ""],
+    ["active_sellers", "Активные продавцы", " игроков"],
+    ["active_items", "Представлено предметов", " предметов"],
+  ];
+  const selectedMetric = metrics.find(row => row[0] === metricKey) || metrics[0];
   let html = '<section class="panel content-panel auction-market-analytics-card">' +
     '<div class="panel-head"><div><h2>Аналитика рынка</h2><p>Сводные наблюдения за активной витриной; цены — цены объявлений, не сделки</p></div>' +
     '<span class="count-chip">' + numberText(analytics.history_point_count || history.length) + ' срезов</span></div>';
@@ -37,20 +47,21 @@ function renderAuctionMarketAnalytics(analytics, period = "all") {
     metric("Медиана / шт.", numberText(current.median_unit_price)) +
     metric("Активных продавцов", numberText(current.active_sellers || 0)) +
     '</div>';
-  html += '<div class="auction-chart-toolbar"><div><h3>Динамика рынка</h3><p>Изменение состава и ценовой картины активных объявлений</p></div>' +
-    '<div class="auction-chart-periods" role="group" aria-label="Период общей аналитики">';
+  html += '<div class="auction-chart-toolbar auction-market-chart-toolbar"><div><h3>Динамика рынка</h3><p>Наведи курсор на любую точку по горизонтали графика — покажем ближайший срез</p></div>' +
+    '<div class="auction-market-chart-controls"><label><span>Показатель</span><select data-auction-market-metric>';
+  html += metrics.map(row =>
+    '<option value="' + row[0] + '"' + (selectedMetric[0] === row[0] ? ' selected' : '') + '>' +
+    escapeHtml(row[1]) + '</option>'
+  ).join("");
+  html += '</select></label><div class="auction-chart-periods" role="group" aria-label="Период общей аналитики">';
   html += periods.map(([key, label]) =>
     '<button type="button" class="auction-chart-period' + (period === key ? ' is-active' : '') +
     '" data-auction-market-period="' + key + '" aria-pressed="' + (period === key ? 'true' : 'false') + '">' +
     label + '</button>'
-  ).join("") + '</div></div>';
+  ).join("") + '</div></div></div>';
   if (filtered.length) {
-    html += '<div class="auction-chart-grid auction-market-chart-grid">' +
-      auctionLineChart(filtered, "median_unit_price", "Медианная цена за штуку") +
-      auctionLineChart(filtered, "average_unit_price", "Средняя цена за штуку") +
-      auctionLineChart(filtered, "active_lots", "Активные лоты", " лотов") +
-      auctionLineChart(filtered, "gross_asking_value", "Сумма цен витрины") +
-      auctionLineChart(filtered, "active_sellers", "Активные продавцы", " игроков") +
+    html += '<div class="auction-market-chart-single">' +
+      auctionLineChart(filtered, selectedMetric[0], selectedMetric[1], selectedMetric[2]) +
       '</div>';
   } else {
     html += empty("История рынка пока не накоплена", "Новые срезы начнут появляться после первого полного цикла сбора аукциона.");
@@ -146,19 +157,8 @@ function renderAuction(data) {
   const movers = data.price_movers || {};
   const minimumPoints = Number(movers.minimum_points) || 3;
 
-  let html = '<section class="panel content-panel auction-market-summary"><div class="metric-grid auction-market-metrics">';
-  html += metric("Предметов в каталоге", numberText(counts.catalog_items || 0));
-  html += metric("Активных лотов", numberText(counts.active_lots || 0));
-  html += metric("Продавцов", numberText(counts.sellers || 0));
-  html += metric("Точек истории предметов", numberText(counts.market_samples || 0));
-  html += metric("Срезов рынка", numberText(counts.market_snapshots || 0));
-  html += '</div></section>';
-  window.__auctionMarketAnalyticsData = data.market_analytics || {};
-  html += '<div id="auction-market-analytics">' +
-    renderAuctionMarketAnalytics(data.market_analytics || {}, "all") + '</div>';
-
-  html += '<section class="panel content-panel auction-item-browser">';
-  html += '<div class="panel-head"><div><h2>Статистика предмета</h2><p>Поиск по предметам, которые хотя бы раз встречались в данных аукциона</p></div><span class="count-chip">' + numberText(counts.catalog_items || 0) + '</span></div>';
+  let html = '<section class="panel content-panel auction-item-browser">';
+  html += '<div class="panel-head"><div><h2>Поиск предметов</h2><p>Выбери предмет, чтобы открыть его цены, заточки и историю</p></div><span class="count-chip">' + numberText(counts.catalog_items || 0) + '</span></div>';
   html += '<label class="search auction-item-search"><span>⌕</span><input id="auction-item-search" type="search" placeholder="Название предмета или ID…" autocomplete="off"></label>';
   html += '<div class="auction-item-filters">';
   html += '<label><span>Редкость</span><select id="auction-item-rarity"><option value="">Все редкости</option></select></label>';
@@ -172,7 +172,19 @@ function renderAuction(data) {
   html += '</div>';
   html += '<div id="auction-item-results" class="auction-item-results">' + empty("Загружаем список предметов…") + '</div>';
   html += '<div id="auction-item-results-footer" class="auction-item-results-footer"></div>';
-  html += '<div id="auction-item-profile" class="auction-item-profile">' + empty("Выбери предмет", "Здесь появятся текущие цены, распределение лотов по заточке и история наблюдений.") + '</div></section>';
+  html += '<div id="auction-item-profile" class="auction-item-profile">' + empty("Выбери предмет", "Подробная карточка с текущей статистикой и графиками появится здесь.") + '</div></section>';
+
+
+  html += '<section class="panel content-panel auction-market-summary"><div class="metric-grid auction-market-metrics">';
+  html += metric("Предметов в каталоге", numberText(counts.catalog_items || 0));
+  html += metric("Активных лотов", numberText(counts.active_lots || 0));
+  html += metric("Продавцов", numberText(counts.sellers || 0));
+  html += metric("Точек истории предметов", numberText(counts.market_samples || 0));
+  html += metric("Срезов рынка", numberText(counts.market_snapshots || 0));
+  html += '</div></section>';
+  window.__auctionMarketAnalyticsData = data.market_analytics || {};
+  html += '<div id="auction-market-analytics">' +
+    renderAuctionMarketAnalytics(data.market_analytics || {}, "all") + '</div>';
 
   html += '<div class="chat-ranking-grid auction-price-movers">';
   html += '<section class="panel content-panel"><div class="panel-head"><div><h2>Сильнее всего подорожали</h2><p>Рост за 7 дней: от первой точки внутри периода до последней · минимум ' +
@@ -204,7 +216,7 @@ function auctionLineChart(points, key, title, suffix) {
   })).filter(point => Number.isFinite(point.time) && Number.isFinite(point.value));
   if (!series.length) return empty("Нет данных для графика «" + title.toLowerCase() + "».");
 
-  const width = 760, height = 250, left = 72, right = 18, top = 18, bottom = 42;
+  const width = 1000, height = 340, left = 82, right = 24, top = 22, bottom = 48;
   let min = Math.min.apply(null, series.map(point => point.value));
   let max = Math.max.apply(null, series.map(point => point.value));
   if (min === max) {
@@ -225,50 +237,67 @@ function auctionLineChart(points, key, title, suffix) {
   ).join(" ");
 
   let grid = "";
-  for (let index = 0; index < 4; index++) {
-    const value = max - (max - min) * index / 3;
-    const yy = top + plotHeight * index / 3;
+  for (let index = 0; index < 5; index++) {
+    const value = max - (max - min) * index / 4;
+    const yy = top + plotHeight * index / 4;
     grid += '<g><line x1="' + left + '" y1="' + yy + '" x2="' + (width-right) + '" y2="' + yy + '" class="auction-chart-gridline"/>';
-    grid += '<text x="' + (left-9) + '" y="' + (yy+7) + '" text-anchor="end" class="auction-chart-axis">' + escapeHtml(numberText(value)) + '</text></g>';
+    grid += '<text x="' + (left-10) + '" y="' + (yy+7) + '" text-anchor="end" class="auction-chart-axis">' + escapeHtml(numberText(value)) + '</text></g>';
   }
 
-  const markerEvery = Math.max(1, Math.ceil(series.length / 32));
+  const markerEvery = Math.max(1, Math.ceil(series.length / 36));
   let markers = "";
   series.forEach((point, index) => {
     if (index % markerEvery !== 0 && index !== series.length - 1) return;
     markers += '<circle cx="' + x(index) + '" cy="' + y(point.value) + '" r="4" class="auction-chart-dot" ' +
-      'data-auction-chart-point="1" data-chart-at="' + escapeHtml(point.at) + '" ' +
+      'data-auction-chart-point="1" data-chart-index="' + index + '" data-chart-at="' + escapeHtml(point.at) + '" ' +
       'data-chart-label="' + escapeHtml(title) + '" data-chart-value="' + escapeHtml(point.value) + '" ' +
       'data-chart-suffix="' + escapeHtml(suffix) + '" tabindex="0" role="button" aria-label="' +
       escapeHtml(title + ": " + dateText(point.at) + ", " + numberText(point.value) + suffix) + '">' +
       '<title>' + escapeHtml(dateText(point.at)) + ': ' + escapeHtml(numberText(point.value)) +
       escapeHtml(suffix) + '</title></circle>';
   });
+  const chartPoints = series.map((point, index) => ({
+    x: x(index), y: y(point.value), at: point.at, value: point.value,
+  }));
 
   return '<section class="auction-chart-card">' +
     '<div class="auction-chart-head"><h4>' + escapeHtml(title) + '</h4><span>' + series.length + ' точек</span></div>' +
-    '<div class="auction-chart-tooltip" data-auction-chart-tooltip aria-live="polite">Наведите курсор или выберите точку</div>' +
-    '<svg class="auction-line-chart" viewBox="0 0 ' + width + ' ' + height + '" role="img" aria-label="' + escapeHtml(title) + '">' +
-    grid + '<path d="' + path + '" class="auction-chart-line"/>' + markers +
-    '<text x="' + left + '" y="' + (height-10) + '" class="auction-chart-axis">' + escapeHtml(shortDate(series[0].at)) + '</text>' +
-    '<text x="' + (width-right) + '" y="' + (height-10) + '" text-anchor="end" class="auction-chart-axis">' + escapeHtml(shortDate(series[series.length-1].at)) + '</text>' +
+    '<div class="auction-chart-tooltip" data-auction-chart-tooltip aria-live="polite">Наведи курсор на любую высоту графика</div>' +
+    '<svg class="auction-line-chart" viewBox="0 0 ' + width + ' ' + height + '" ' +
+      'data-chart-width="' + width + '" data-chart-points="' + escapeHtml(JSON.stringify(chartPoints)) + '" ' +
+      'data-chart-label="' + escapeHtml(title) + '" data-chart-suffix="' + escapeHtml(suffix) + '" ' +
+      'role="img" aria-label="' + escapeHtml(title) + '">' +
+      grid + '<path d="' + path + '" class="auction-chart-line"/>' + markers +
+      '<rect x="' + left + '" y="' + top + '" width="' + plotWidth + '" height="' + plotHeight + '" ' +
+        'class="auction-chart-hit-area" aria-hidden="true"/>' +
+      '<line x1="' + left + '" y1="' + top + '" x2="' + left + '" y2="' + (top+plotHeight) + '" ' +
+        'class="auction-chart-crosshair" data-auction-chart-crosshair visibility="hidden"/>' +
+      '<circle cx="' + left + '" cy="' + top + '" r="6" class="auction-chart-active-dot" ' +
+        'data-auction-chart-active-dot visibility="hidden"/>' +
+      '<text x="' + left + '" y="' + (height-12) + '" class="auction-chart-axis">' + escapeHtml(shortDate(series[0].at)) + '</text>' +
+      '<text x="' + (width-right) + '" y="' + (height-12) + '" text-anchor="end" class="auction-chart-axis">' + escapeHtml(shortDate(series[series.length-1].at)) + '</text>' +
     '</svg></section>';
 }
 
 function renderAuctionCharts(profile, period = "all") {
-  const history = Array.isArray(profile.history) ? profile.history : [];
+  const fullHistory = Array.isArray(profile.history) ? profile.history : [];
+  const cohortHistory = profile.cohort_history || {};
+  const cohortPeriods = ["hour", "day", "week"];
+  const sourceHistory = period === "all"
+    ? fullHistory
+    : (Array.isArray(cohortHistory[period]) ? cohortHistory[period] : []);
   const filteredHistory = window.activityChartUtils
-    ? window.activityChartUtils.filterHistoryByPeriod(history, period)
-    : history;
+    ? window.activityChartUtils.filterHistoryByPeriod(sourceHistory, period)
+    : sourceHistory;
   const periods = [
     ["all", "За всё время"],
-    ["week", "За неделю"],
-    ["day", "За день"],
-    ["hour", "За последний час"],
+    ["week", "За неделю · новые лоты"],
+    ["day", "За день · новые лоты"],
+    ["hour", "За час · новые лоты"],
   ];
 
   let html = '<div class="auction-charts"><div class="auction-chart-toolbar">';
-  html += '<div class="section-heading"><span class="section-icon">⌁</span><div><h3>История аукциона</h3><p>Изменение наблюдаемой средней цены и количества лотов</p></div></div>';
+  html += '<div class="section-heading"><span class="section-icon">⌁</span><div><h3>История аукциона</h3><p>Для коротких периодов учитываются только лоты, впервые появившиеся внутри выбранного окна</p></div></div>';
   html += '<div class="auction-chart-periods" role="group" aria-label="Период графиков">';
   html += periods.map(([key, label]) =>
     '<button type="button" class="auction-chart-period' + (period === key ? ' is-active' : '') +
@@ -280,19 +309,26 @@ function renderAuctionCharts(profile, period = "all") {
   if (filteredHistory.length) {
     const charts = [
       auctionLineChart(filteredHistory, "average_price", "Средняя цена за штуку"),
-      auctionLineChart(filteredHistory, "active_lots", "Количество активных лотов", " лотов"),
+      auctionLineChart(filteredHistory, "active_lots", "Количество новых активных лотов", " лотов"),
+      auctionLineChart(filteredHistory, "total_quantity", "Количество предметов в новых лотах", " шт."),
     ];
-    if (profile.has_enhancement && !profile.enhancement_selected) {
-      charts.push(auctionLineChart(filteredHistory, "average_enhancement", "Средний уровень заточки", " ур."));
-    }
     html += '<div class="auction-chart-grid">' + charts.join("") + '</div>';
-  } else if (history.length) {
+  } else if (period !== "all" && cohortPeriods.includes(period)) {
+    html += empty("История новых лотов за этот период пока не накоплена",
+      "Серия начнёт собираться после обновления. В расчёт попадут только объявления, впервые замеченные в пределах выбранного окна до каждой точки графика.");
+  } else if (fullHistory.length) {
     html += empty("За выбранный период нет наблюдений", "Выбери другой период, чтобы посмотреть более раннюю историю.");
   } else {
-    html += empty("Исторические срезы пока не накоплены", "Графики начнут строиться после первого успешного сбора этой версии. Старые наблюдения не содержали временных агрегатов.");
+    html += empty("Исторические срезы пока не накоплены", "Графики начнут строиться после первого успешного сбора аукциона.");
   }
 
-  html += '<p class="auction-history-note">Период «За неделю» включает последние 7 суток, «За день» — последние 24 часа, «За последний час» — последние 60 минут. Средний уровень заточки рассчитан по лотам, для которых уровень известен; объявления без значения не считаются за +0. Это история наблюдений за выставленными лотами, а не история завершённых сделок. Одинаковые состояния не дублируются.</p></div>';
+  html += '<p class="auction-history-note">' +
+    (period === "all"
+      ? "«За всё время» показывает общую историю всех наблюдаемых активных лотов."
+      : "Для каждой точки выбранного периода берутся только объявления, впервые замеченные в течение " +
+        (period === "hour" ? "предыдущих 60 минут" : period === "day" ? "предыдущих 24 часов" : "предыдущих 7 суток") +
+        " до времени этой точки. Более старые объявления не влияют ни на среднюю цену, ни на количество.") +
+    ' Средняя цена взвешивается по количеству предметов в лотах. Это наблюдения за витриной, а не подтверждённые сделки.</p></div>';
   return html;
 }
 
@@ -309,8 +345,13 @@ function renderAuctionItemProfile(profile, chartPeriod = "all") {
     enhancementHtml = distribution.map(row => {
       const label = row.enhancement == null ? "Заточка не указана" :
         row.enhancement === 0 ? "Без заточки (+0)" : "+" + row.enhancement;
+      const prices = row.average_price == null
+        ? "цена не указана"
+        : "средняя " + numberText(row.average_price) + " / шт. · " +
+          numberText(row.min_price) + "–" + numberText(row.max_price);
       return '<div class="auction-enhancement-chip"><span>' + escapeHtml(label) + '</span><b>' +
-        numberText(row.lot_count) + ' лотов</b></div>';
+        numberText(row.lot_count) + ' лотов · ' + numberText(row.total_quantity) +
+        ' шт.</b><small>' + escapeHtml(prices) + '</small></div>';
     }).join("");
   } else {
     enhancementHtml = empty("Активных лотов сейчас нет.");
@@ -329,15 +370,17 @@ function renderAuctionItemProfile(profile, chartPeriod = "all") {
 
   html += '<div class="metric-grid auction-current-metrics">';
   html += metric("Активных лотов", numberText(current.lot_count));
+  html += metric("Единиц в лотах", numberText(current.total_quantity));
+  html += metric("Сумма цен лотов", numberText(current.gross_asking_value));
   html += metric("Средняя цена за штуку", numberText(current.average_price));
   html += metric("Минимальная цена за штуку", numberText(current.min_price));
   html += metric("Максимальная цена за штуку", numberText(current.max_price));
-  html += metric("Единиц в лотах", numberText(current.total_quantity));
+  html += metric("Лотов с ценой", numberText(current.priced_lots));
   html += metric("Точек истории", numberText(profile.history_point_count ?? history.length));
   html += '</div>';
 
-  if (hasEnhancement) {
-    html += '<div class="auction-enhancements"><div class="section-heading"><span class="section-icon">✦</span><div><h3>Лоты по уровню заточки</h3><p>Количество активных объявлений на каждом уровне</p></div></div>';
+  if (hasEnhancement || distribution.length) {
+    html += '<div class="auction-enhancements"><div class="section-heading"><span class="section-icon">✦</span><div><h3>Лоты по уровню заточки</h3><p>Количество и текущие цены активных объявлений</p></div></div>';
     html += '<div class="auction-enhancement-grid">' + enhancementHtml + '</div></div>';
   }
 
@@ -395,31 +438,13 @@ async function loadAuctionItemSearch(query, root, offset = 0, append = false) {
       results.innerHTML = empty(query ? "Ничего не найдено" : "Предметы пока не встречались",
         query ? "Попробуй другое название, ID или сбрось фильтры." : "");
     } else {
-      const cards = items.map(item => {
-        const enhancementPrices = Array.isArray(item.enhancement_prices) ? item.enhancement_prices : [];
-        const priceHtml = enhancementPrices.length
-          ? '<span class="auction-item-result-price-list"><small>Средняя цена за штуку</small><span class="auction-item-result-price-values">' +
-            enhancementPrices.map(row => {
-              const enhancementLabel = row.enhancement == null ? "Заточка не указана" :
-                row.enhancement === 0 ? "Без заточки (+0)" : "+" + row.enhancement;
-              const averagePrice = row.average_price == null ? "—" : numberText(row.average_price);
-              return '<span><b>' + escapeHtml(enhancementLabel) + '</b> ' +
-                escapeHtml(averagePrice) + '</span>';
-            }).join("") + '</span></span>'
-          : "";
-        return '<button type="button" class="auction-item-result" data-auction-item="' + escapeHtml(item.item_id) + '">' +
-          '<span class="auction-item-result-main"><strong>' + escapeHtml(item.name || item.item_id) + '</strong><small>' +
-          escapeHtml(SLOT_LABELS[item.slot] || item.slot || "Тип не указан") + ' · ' +
-          escapeHtml(RARITY_LABELS[item.rarity] || item.rarity || "Редкость не указана") +
-          '</small><span class="auction-item-result-stats">' +
-          '<span>Средняя / шт. <b>' + escapeHtml(numberText(item.average_unit_price)) + '</b></span>' +
-          '<span>Диапазон <b>' + escapeHtml(numberText(item.min_unit_price)) + ' – ' + escapeHtml(numberText(item.max_unit_price)) + '</b></span>' +
-          '<span>Объявлений <b>' + numberText(item.active_lots) + '</b></span>' +
-          '<span>Единиц <b>' + numberText(item.total_quantity) + '</b></span></span>' +
-          priceHtml + '</span><span class="auction-item-result-meta"><b>' +
-          numberText(item.active_lots) + '</b><small>активных лотов</small><small>' +
-          numberText(item.price_points) + ' точек hist</small></span></button>';
-      }).join("");
+      const cards = items.map(item =>
+        '<button type="button" class="auction-item-result" data-auction-item="' + escapeHtml(item.item_id) + '">' +
+        '<span class="auction-item-result-main"><strong>' + escapeHtml(item.name || item.item_id) + '</strong>' +
+        '<small>' + escapeHtml(SLOT_LABELS[item.slot] || item.slot || "Тип не указан") +
+        ' · ' + escapeHtml(RARITY_LABELS[item.rarity] || item.rarity || "Редкость не указана") +
+        '</small></span><span class="auction-item-result-open">Открыть статистику →</span></button>'
+      ).join("");
       if (append) results.insertAdjacentHTML("beforeend", cards);
       else results.innerHTML = cards;
     }
@@ -499,7 +524,10 @@ function bindAuctionItemControls(root) {
         const marketBox = $("#auction-market-analytics", root);
         const analytics = root.__auctionMarketAnalytics;
         if (marketBox && analytics && ["all", "week", "day", "hour"].includes(period)) {
-          marketBox.innerHTML = renderAuctionMarketAnalytics(analytics, period);
+          root.__auctionMarketPeriod = period;
+          marketBox.innerHTML = renderAuctionMarketAnalytics(
+            analytics, period, root.__auctionMarketMetric || "median_unit_price"
+          );
         }
         return;
       }
@@ -530,32 +558,110 @@ function bindAuctionItemControls(root) {
         );
       }
     });
-    root.addEventListener("pointerover", event => {
-      const point = event.target.closest("[data-auction-chart-point]");
-      if (point && root.contains(point)) showAuctionChartPoint(point);
+    root.addEventListener("pointermove", event => {
+      const svg = event.target.closest(".auction-line-chart");
+      if (svg && root.contains(svg)) showAuctionChartAt(svg, event.clientX);
+    });
+    root.addEventListener("pointerleave", event => {
+      const svg = event.target.closest(".auction-line-chart");
+      if (svg && root.contains(svg)) hideAuctionChartCursor(svg);
     });
     root.addEventListener("focusin", event => {
       const point = event.target.closest("[data-auction-chart-point]");
       if (point && root.contains(point)) showAuctionChartPoint(point);
     });
+    root.addEventListener("change", event => {
+      const metricSelect = event.target.closest("[data-auction-market-metric]");
+      if (metricSelect && root.contains(metricSelect)) {
+        root.__auctionMarketMetric = metricSelect.value;
+        const marketBox = $("#auction-market-analytics", root);
+        if (marketBox && root.__auctionMarketAnalytics) {
+          marketBox.innerHTML = renderAuctionMarketAnalytics(
+            root.__auctionMarketAnalytics,
+            root.__auctionMarketPeriod || "all",
+            root.__auctionMarketMetric
+          );
+        }
+      }
+    });
     root.__auctionItemClickBound = true;
   }
-  root.__auctionMarketAnalytics = root.__auctionMarketAnalytics ||
-    (window.__auctionMarketAnalyticsData || null);
+  root.__auctionMarketAnalytics = window.__auctionMarketAnalyticsData || null;
+  root.__auctionMarketPeriod = "all";
+  root.__auctionMarketMetric = "median_unit_price";
   loadAuctionItemSearch("", root);
 }
 
 function showAuctionChartPoint(point) {
-  const card = point.closest(".auction-chart-card");
+  const svg = point.closest(".auction-line-chart");
+  if (!svg) return;
+  const index = Number(point.dataset.chartIndex);
+  const points = parseAuctionChartPoints(svg);
+  if (!Number.isInteger(index) || !points[index]) return;
+  showAuctionChartIndex(svg, index);
+}
+
+function parseAuctionChartPoints(svg) {
+  if (svg.__auctionPoints) return svg.__auctionPoints;
+  try {
+    svg.__auctionPoints = JSON.parse(svg.dataset.chartPoints || "[]");
+  } catch {
+    svg.__auctionPoints = [];
+  }
+  return svg.__auctionPoints;
+}
+
+function showAuctionChartIndex(svg, index) {
+  const points = parseAuctionChartPoints(svg);
+  const point = points[index];
+  if (!point) return;
+  const card = svg.closest(".auction-chart-card");
   const tooltip = card && card.querySelector("[data-auction-chart-tooltip]");
-  if (!tooltip) return;
-  const label = point.dataset.chartLabel || "Значение";
-  const at = point.dataset.chartAt || "";
-  const value = point.dataset.chartValue || "";
-  const suffix = point.dataset.chartSuffix || "";
-  tooltip.textContent = label + " · " + dateText(at) + ": " + numberText(value) + suffix;
-  card.querySelectorAll(".auction-chart-dot.is-selected").forEach(marker => marker.classList.remove("is-selected"));
-  point.classList.add("is-selected");
+  const cursor = svg.querySelector("[data-auction-chart-crosshair]");
+  const activeDot = svg.querySelector("[data-auction-chart-active-dot]");
+  if (tooltip) {
+    tooltip.textContent = (svg.dataset.chartLabel || "Значение") + " · " +
+      dateText(point.at) + ": " + numberText(point.value) + (svg.dataset.chartSuffix || "");
+  }
+  if (cursor) {
+    cursor.setAttribute("x1", point.x);
+    cursor.setAttribute("x2", point.x);
+    cursor.setAttribute("visibility", "visible");
+  }
+  if (activeDot) {
+    activeDot.setAttribute("cx", point.x);
+    activeDot.setAttribute("cy", point.y);
+    activeDot.setAttribute("visibility", "visible");
+  }
+  svg.querySelectorAll(".auction-chart-dot.is-selected").forEach(marker => marker.classList.remove("is-selected"));
+  const selected = svg.querySelector('[data-auction-chart-point][data-chart-index="' + index + '"]');
+  if (selected) selected.classList.add("is-selected");
+}
+
+function showAuctionChartAt(svg, clientX) {
+  const points = parseAuctionChartPoints(svg);
+  if (!points.length) return;
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width) return;
+  const width = Number(svg.dataset.chartWidth) || 1000;
+  const x = (clientX - rect.left) / rect.width * width;
+  let bestIndex = 0;
+  let bestDistance = Infinity;
+  for (let index = 0; index < points.length; index++) {
+    const distance = Math.abs(points[index].x - x);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestIndex = index;
+    }
+  }
+  showAuctionChartIndex(svg, bestIndex);
+}
+
+function hideAuctionChartCursor(svg) {
+  const cursor = svg.querySelector("[data-auction-chart-crosshair]");
+  const activeDot = svg.querySelector("[data-auction-chart-active-dot]");
+  if (cursor) cursor.setAttribute("visibility", "hidden");
+  if (activeDot) activeDot.setAttribute("visibility", "hidden");
 }
 
 window.auctionItemStats = { render: renderAuction, bind: bindAuctionItemControls };

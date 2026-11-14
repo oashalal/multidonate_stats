@@ -5,6 +5,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 
 from app.core.database import CoreDatabase
 from app.core.module import ModuleContext
@@ -127,6 +128,60 @@ class AuctionAnalyticsTests(unittest.TestCase):
         self.assertEqual(page["sort"], "name")
         self.assertEqual(len(page["items"]), 1)
         self.assertEqual(page["items"][0]["item_id"], "m_item")
+
+
+    def test_item_cohort_history_excludes_old_listings_for_short_periods(self):
+        async def scenario(auction):
+            await auction._ingest_auction({
+                "items": {"sword": {"name": "Меч", "slot": "weapon"}},
+                "lots": [
+                    lot("old", "sword", 100, quantity=1, seller="alice"),
+                    lot("new", "sword", 100, quantity=2, seller="bob"),
+                ],
+            })
+            now = datetime.now(timezone.utc)
+            old_seen = (now - timedelta(days=2)).isoformat(timespec="milliseconds")
+            auction.db.db.execute(
+                "UPDATE auction_lots_current SET first_seen_at=? WHERE lot_id='old'",
+                (old_seen,),
+            )
+            observed = now.isoformat(timespec="milliseconds")
+            auction._record_item_listing_cohort_samples(observed)
+            auction.db.db.commit()
+            return await auction.item_profile("sword")
+
+        profile = run_with_module(scenario)
+        day = profile["cohort_history"]["day"][-1]
+        hour = profile["cohort_history"]["hour"][-1]
+        week = profile["cohort_history"]["week"][-1]
+        self.assertEqual(day["active_lots"], 1)
+        self.assertEqual(day["total_quantity"], 2)
+        self.assertEqual(day["average_price"], 50)
+        self.assertEqual(hour["active_lots"], 1)
+        self.assertEqual(week["active_lots"], 2)
+        self.assertEqual(week["total_quantity"], 3)
+
+    def test_cohort_history_records_zero_when_new_listing_ages_out(self):
+        async def scenario(auction):
+            await auction._ingest_auction({
+                "lots": [lot("old", "sword", 100, quantity=1)],
+            })
+            now = datetime.now(timezone.utc)
+            old_seen = (now - timedelta(hours=2)).isoformat(timespec="milliseconds")
+            auction.db.db.execute(
+                "UPDATE auction_lots_current SET first_seen_at=? WHERE lot_id='old'",
+                (old_seen,),
+            )
+            observed = now.isoformat(timespec="milliseconds")
+            auction._record_item_listing_cohort_samples(observed)
+            auction.db.db.commit()
+            profile = await auction.item_profile("sword")
+            return profile["cohort_history"]["hour"][-1]
+
+        point = run_with_module(scenario)
+        self.assertEqual(point["active_lots"], 0)
+        self.assertEqual(point["total_quantity"], 0)
+        self.assertIsNone(point["average_price"])
 
     def test_profile_exposes_current_asking_value_after_per_lot_commission(self):
         async def scenario(auction):

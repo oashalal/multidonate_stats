@@ -106,3 +106,74 @@ test("auction item browser exposes sorting, reset and pagination controls", () =
   assert.ok(html.includes("Сбросить фильтры"), html);
   assert.ok(html.includes('id="auction-item-results-footer"'), html);
 });
+
+
+test("market analytics use one large chart with a selectable statistic", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.render({
+    counts: {},
+    market_analytics: {
+      current: { active_lots: 3, total_quantity: 5, gross_asking_value: 600,
+        average_unit_price: 120, median_unit_price: 100, active_sellers: 2 },
+      history_point_count: 2,
+      history: [
+        { observed_at: "2026-11-14T10:00:00Z", median_unit_price: 90, average_unit_price: 100,
+          active_lots: 2, total_quantity: 3, gross_asking_value: 300, active_sellers: 1, active_items: 2 },
+        { observed_at: "2026-11-14T10:02:00Z", median_unit_price: 100, average_unit_price: 120,
+          active_lots: 3, total_quantity: 5, gross_asking_value: 600, active_sellers: 2, active_items: 2 },
+      ],
+      slots: [], rarities: [], top_items: [],
+    },
+    price_movers: { minimum_points: 3, increased: [], decreased: [] },
+  });
+  assert.equal((html.match(/class="auction-line-chart"/g) || []).length, 1, html);
+  assert.ok(html.includes("data-auction-market-metric"), html);
+  assert.ok(html.includes('value="gross_asking_value"'), html);
+  assert.ok(html.includes("data-auction-chart-crosshair"), html);
+  assert.ok(html.includes("data-chart-points="), html);
+});
+
+test("item search and selected profile render before market analytics; search cards stay minimal", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.render({ counts: {}, market_analytics: {}, price_movers: {} });
+  assert.ok(html.indexOf("<h2>Поиск предметов</h2>") < html.indexOf("<h2>Аналитика рынка</h2>"), html);
+  assert.ok(html.includes("auction-item-profile"), html);
+  assert.ok(!html.includes("Средняя / шт."), html);
+  assert.ok(!html.includes("точек hist"), html);
+});
+
+test("short item chart periods explain the new-listing cohort rather than all active lots", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.renderProfile({
+    available: true,
+    item: { item_id: "sword", name: "Меч" },
+    current: { lot_count: 2, total_quantity: 3, average_price: 50, gross_asking_value: 150 },
+    history: [{ observed_at: "2026-11-14T10:00:00Z", average_price: 200, active_lots: 9 }],
+    cohort_history: {
+      day: [{ observed_at: "2026-11-14T10:00:00Z", average_price: 50, active_lots: 2, total_quantity: 3 }],
+    },
+    history_point_count: 1,
+  }, "day");
+  assert.ok(html.includes("только лоты, впервые появившиеся внутри выбранного окна"), html);
+  assert.ok(html.includes("новых активных лотов"), html);
+  assert.ok(html.includes("Более старые объявления не влияют"), html);
+  assert.ok(html.includes("data-auction-chart-period=\"day\""), html);
+});
+
+test("selected item profile shows per-enhancement current price detail", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.renderProfile({
+    available: true,
+    item: { item_id: "sword", name: "Меч" },
+    current: { lot_count: 2, total_quantity: 3, average_price: 50, gross_asking_value: 150, priced_lots: 2 },
+    enhancement_distribution: [
+      { enhancement: 0, lot_count: 2, total_quantity: 3, average_price: 50, min_price: 40, max_price: 60 },
+    ],
+    has_enhancement: false,
+    history: [],
+    history_point_count: 4,
+  });
+  assert.ok(html.includes("Средняя цена за штуку"), html);
+  assert.ok(html.includes("Заточки"), html);
+  assert.ok(html.includes("40–60"), html);
+});
