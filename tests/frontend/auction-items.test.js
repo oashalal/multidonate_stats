@@ -235,9 +235,9 @@ test("auction item history uses one large chart with a selectable metric", () =>
   assert.equal((html.match(/class="auction-line-chart"/g) || []).length, 1, html);
   assert.equal((html.match(/class="auction-chart-single"/g) || []).length, 1, html);
   assert.ok(html.includes('data-auction-chart-metric'), html);
-  assert.ok(html.includes('value="average_price" selected'), html);
+  assert.ok(html.includes('data-auction-chart-metric="average_price" aria-pressed="true"'), html);
   assert.ok(html.includes('data-auction-chart-metric="active_lots"'), html);
-  assert.ok(html.includes('value="total_quantity"'), html);
+  assert.ok(html.includes('data-auction-chart-metric="total_quantity"'), html);
   assert.ok(html.includes("Средняя цена за штуку"), html);
   assert.ok(html.includes('data-auction-chart-period="week"'), html);
 });
