@@ -207,6 +207,77 @@ function renderAuction(data) {
   return html;
 }
 
+function buildAuctionChartPath(points, smoothThreshold = 24) {
+  if (!Array.isArray(points) || points.length === 0) return "";
+  const format = value => Number(value).toFixed(1);
+  const linearPath = () => points.map((point, index) =>
+    (index ? "L" : "M") + format(point.x) + "," + format(point.y)
+  ).join(" ");
+  if (points.length < smoothThreshold || points.length < 3) return linearPath();
+
+  const h = [];
+  const delta = [];
+  for (let index = 0; index < points.length - 1; index++) {
+    const dx = points[index + 1].x - points[index].x;
+    if (!(dx > 0)) return linearPath();
+    h.push(dx);
+    delta.push((points[index + 1].y - points[index].y) / dx);
+  }
+
+  const tangent = new Array(points.length);
+  const endpointTangent = (h0, h1, d0, d1) => {
+    const value = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+    if (value * d0 <= 0) return 0;
+    if (d0 * d1 < 0 && Math.abs(value) > Math.abs(3 * d0)) return 3 * d0;
+    return value;
+  };
+
+  tangent[0] = endpointTangent(h[0], h[1], delta[0], delta[1]);
+  tangent[points.length - 1] = endpointTangent(
+    h[h.length - 1], h[h.length - 2],
+    delta[delta.length - 1], delta[delta.length - 2]
+  );
+  for (let index = 1; index < points.length - 1; index++) {
+    const previous = delta[index - 1];
+    const next = delta[index];
+    if (previous * next <= 0) {
+      tangent[index] = 0;
+    } else {
+      const w1 = 2 * h[index] + h[index - 1];
+      const w2 = h[index] + 2 * h[index - 1];
+      tangent[index] = (w1 + w2) / (w1 / previous + w2 / next);
+    }
+  }
+
+  // Fritsch-Carlson limiter preserves local extrema without spline overshoot.
+  for (let index = 0; index < delta.length; index++) {
+    if (Math.abs(delta[index]) < 1e-12) {
+      tangent[index] = 0;
+      tangent[index + 1] = 0;
+      continue;
+    }
+    const alpha = tangent[index] / delta[index];
+    const beta = tangent[index + 1] / delta[index];
+    const magnitude = alpha * alpha + beta * beta;
+    if (magnitude > 9) {
+      const scale = 3 / Math.sqrt(magnitude);
+      tangent[index] = scale * alpha * delta[index];
+      tangent[index + 1] = scale * beta * delta[index];
+    }
+  }
+
+  let path = "M" + format(points[0].x) + "," + format(points[0].y);
+  for (let index = 0; index < points.length - 1; index++) {
+    const first = points[index];
+    const second = points[index + 1];
+    const third = h[index] / 3;
+    path += " C" + format(first.x + third) + "," + format(first.y + tangent[index] * third) +
+      " " + format(second.x - third) + "," + format(second.y - tangent[index + 1] * third) +
+      " " + format(second.x) + "," + format(second.y);
+  }
+  return path;
+}
+
 function auctionLineChart(points, key, title, suffix) {
   suffix = suffix || "";
   const series = (points || []).map(point => ({
@@ -236,9 +307,9 @@ function auctionLineChart(points, key, title, suffix) {
   const timeSpan = lastTime - firstTime;
   const x = point => left + (timeSpan === 0 ? plotWidth / 2 : (point.time - firstTime) / timeSpan * plotWidth);
   const y = value => top + (max - value) / (max - min) * plotHeight;
-  const path = series.map((point, index) =>
-    (index ? "L" : "M") + x(point).toFixed(1) + "," + y(point.value).toFixed(1)
-  ).join(" ");
+  const chartCoordinates = series.map(point => ({ x: x(point), y: y(point.value) }));
+  // Dense histories use a shape-preserving spline; all original samples remain available.
+  const path = buildAuctionChartPath(chartCoordinates, 24);
 
   let grid = "";
   for (let index = 0; index < 5; index++) {
@@ -277,18 +348,6 @@ function auctionLineChart(points, key, title, suffix) {
       '" class="auction-chart-axis">' + escapeHtml(label) + '</text></g>';
   }
 
-  const markerEvery = Math.max(1, Math.ceil(series.length / 36));
-  let markers = "";
-  series.forEach((point, index) => {
-    if (index % markerEvery !== 0 && index !== series.length - 1) return;
-    markers += '<circle cx="' + x(point) + '" cy="' + y(point.value) + '" r="4" class="auction-chart-dot" ' +
-      'data-auction-chart-point="1" data-chart-index="' + index + '" data-chart-x="' + x(point).toFixed(3) + '" data-chart-at="' + escapeHtml(point.at) + '" ' +
-      'data-chart-label="' + escapeHtml(title) + '" data-chart-value="' + escapeHtml(point.value) + '" ' +
-      'data-chart-suffix="' + escapeHtml(suffix) + '" tabindex="0" role="button" aria-label="' +
-      escapeHtml(title + ": " + dateText(point.at) + ", " + numberText(point.value) + suffix) + '">' +
-      '<title>' + escapeHtml(dateText(point.at)) + ': ' + escapeHtml(numberText(point.value)) +
-      escapeHtml(suffix) + '</title></circle>';
-  });
   const chartPoints = series.map(point => ({
     x: Number(x(point).toFixed(3)), y: Number(y(point.value).toFixed(3)), at: point.at, value: point.value,
   }));
@@ -297,16 +356,18 @@ function auctionLineChart(points, key, title, suffix) {
     '<div class="auction-chart-head"><h4>' + escapeHtml(title) + '</h4><span>' + series.length + ' точек</span></div>' +
     '<div class="auction-chart-tooltip" data-auction-chart-tooltip aria-live="polite">Наведи курсор на любую высоту графика</div>' +
     '<svg class="auction-line-chart" viewBox="0 0 ' + width + ' ' + height + '" ' +
-      'data-chart-width="' + width + '" data-chart-points="' + escapeHtml(JSON.stringify(chartPoints)) + '" ' +
+      'data-chart-width="' + width + '" data-chart-points=\'' + escapeHtml(JSON.stringify(chartPoints)) + '\' ' +
       'data-chart-label="' + escapeHtml(title) + '" data-chart-suffix="' + escapeHtml(suffix) + '" ' +
       'role="img" aria-label="' + escapeHtml(title) + '">' +
-      grid + '<path d="' + path + '" class="auction-chart-line"/>' + markers +
+      grid + '<path d="' + path + '" class="auction-chart-line"/>' +
       '<rect x="' + left + '" y="' + top + '" width="' + plotWidth + '" height="' + plotHeight + '" ' +
-        'class="auction-chart-hit-area" aria-hidden="true"/>' +
+        'class="auction-chart-hit-area" data-auction-chart-hit-area tabindex="0" role="slider" ' +
+        'aria-label="Выбор временной точки графика. Используй стрелки влево и вправо" ' +
+        'aria-valuemin="0" aria-valuemax="' + (series.length - 1) + '" aria-valuenow="0" ' +
+        'aria-valuetext="' + escapeHtml(dateText(series[0].at) + ": " + numberText(series[0].value) + suffix) + '" ' +
+        'data-chart-active-index="0"/>' +
       '<line x1="' + left + '" y1="' + top + '" x2="' + left + '" y2="' + baselineY + '" ' +
         'class="auction-chart-crosshair" data-auction-chart-crosshair visibility="hidden"/>' +
-      '<circle cx="' + left + '" cy="' + top + '" r="6" class="auction-chart-active-dot" ' +
-        'data-auction-chart-active-dot visibility="hidden"/>' +
       timeTicks +
     '</svg></section>';
 }
@@ -662,12 +723,6 @@ function bindAuctionItemControls(root) {
         return;
       }
 
-      const chartPoint = event.target.closest("[data-auction-chart-point]");
-      if (chartPoint && root.contains(chartPoint)) {
-        showAuctionChartPoint(chartPoint);
-        return;
-      }
-
       const button = event.target.closest("[data-auction-item]");
       if (button && root.contains(button)) {
         loadAuctionItemProfile(
@@ -686,8 +741,25 @@ function bindAuctionItemControls(root) {
       if (svg && root.contains(svg)) hideAuctionChartCursor(svg);
     }, true);
     root.addEventListener("focusin", event => {
-      const point = event.target.closest("[data-auction-chart-point]");
-      if (point && root.contains(point)) showAuctionChartPoint(point);
+      const hitArea = event.target.closest("[data-auction-chart-hit-area]");
+      const svg = hitArea && hitArea.closest(".auction-line-chart");
+      if (hitArea && svg && root.contains(hitArea)) {
+        const index = Number(hitArea.dataset.chartActiveIndex || 0);
+        showAuctionChartIndex(svg, Number.isInteger(index) ? index : 0);
+      }
+    });
+    root.addEventListener("keydown", event => {
+      const hitArea = event.target.closest("[data-auction-chart-hit-area]");
+      const svg = hitArea && hitArea.closest(".auction-line-chart");
+      if (!hitArea || !svg || !root.contains(hitArea)) return;
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const points = parseAuctionChartPoints(svg);
+      if (!points.length) return;
+      const current = Number(hitArea.dataset.chartActiveIndex || 0);
+      const delta = event.key === "ArrowRight" ? 1 : -1;
+      const next = Math.max(0, Math.min(points.length - 1, current + delta));
+      showAuctionChartIndex(svg, next);
+      event.preventDefault();
     });
     root.addEventListener("change", event => {
       const metricSelect = event.target.closest("[data-auction-market-metric]");
@@ -711,15 +783,6 @@ function bindAuctionItemControls(root) {
   loadAuctionItemSearch("", root);
 }
 
-function showAuctionChartPoint(point) {
-  const svg = point.closest(".auction-line-chart");
-  if (!svg) return;
-  const index = Number(point.dataset.chartIndex);
-  const points = parseAuctionChartPoints(svg);
-  if (!Number.isInteger(index) || !points[index]) return;
-  showAuctionChartIndex(svg, index);
-}
-
 function parseAuctionChartPoints(svg) {
   if (svg.__auctionPoints) return svg.__auctionPoints;
   try {
@@ -737,7 +800,7 @@ function showAuctionChartIndex(svg, index) {
   const card = svg.closest(".auction-chart-card");
   const tooltip = card && card.querySelector("[data-auction-chart-tooltip]");
   const cursor = svg.querySelector("[data-auction-chart-crosshair]");
-  const activeDot = svg.querySelector("[data-auction-chart-active-dot]");
+  const hitArea = svg.querySelector("[data-auction-chart-hit-area]");
   if (tooltip) {
     tooltip.textContent = (svg.dataset.chartLabel || "Значение") + " · " +
       dateText(point.at) + ": " + numberText(point.value) + (svg.dataset.chartSuffix || "");
@@ -747,14 +810,13 @@ function showAuctionChartIndex(svg, index) {
     cursor.setAttribute("x2", point.x);
     cursor.setAttribute("visibility", "visible");
   }
-  if (activeDot) {
-    activeDot.setAttribute("cx", point.x);
-    activeDot.setAttribute("cy", point.y);
-    activeDot.setAttribute("visibility", "visible");
+  if (hitArea) {
+    hitArea.dataset.chartActiveIndex = String(index);
+    hitArea.setAttribute("aria-valuenow", String(index));
+    hitArea.setAttribute("aria-valuetext",
+      dateText(point.at) + ": " + numberText(point.value) + (svg.dataset.chartSuffix || "")
+    );
   }
-  svg.querySelectorAll(".auction-chart-dot.is-selected").forEach(marker => marker.classList.remove("is-selected"));
-  const selected = svg.querySelector('[data-auction-chart-point][data-chart-index="' + index + '"]');
-  if (selected) selected.classList.add("is-selected");
 }
 
 function showAuctionChartAt(svg, clientX) {
@@ -778,9 +840,7 @@ function showAuctionChartAt(svg, clientX) {
 
 function hideAuctionChartCursor(svg) {
   const cursor = svg.querySelector("[data-auction-chart-crosshair]");
-  const activeDot = svg.querySelector("[data-auction-chart-active-dot]");
   if (cursor) cursor.setAttribute("visibility", "hidden");
-  if (activeDot) activeDot.setAttribute("visibility", "hidden");
 }
 
 window.auctionItemStats = { render: renderAuction, bind: bindAuctionItemControls };

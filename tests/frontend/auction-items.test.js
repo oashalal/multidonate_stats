@@ -25,8 +25,8 @@ function loadAuctionRenderer() {
     dateText: value => String(value ?? ""),
   };
   vm.createContext(sandbox);
-  vm.runInContext(source + "\nwindow.__testRenderAuctionItemProfile = renderAuctionItemProfile;\nwindow.__testAuctionLineChart = auctionLineChart;\nwindow.__testBindAuctionChartControls = bindAuctionChartControls;", sandbox, { filename: "auction-items.js" });
-  return { ...sandbox.window.auctionItemStats, renderProfile: sandbox.window.__testRenderAuctionItemProfile, renderLineChart: sandbox.window.__testAuctionLineChart, bindChartControls: sandbox.window.__testBindAuctionChartControls };
+  vm.runInContext(source + "\nwindow.__testRenderAuctionItemProfile = renderAuctionItemProfile;\nwindow.__testAuctionLineChart = auctionLineChart;\nwindow.__testBindAuctionChartControls = bindAuctionChartControls;\nwindow.__testBuildAuctionChartPath = buildAuctionChartPath;", sandbox, { filename: "auction-items.js" });
+  return { ...sandbox.window.auctionItemStats, renderProfile: sandbox.window.__testRenderAuctionItemProfile, renderLineChart: sandbox.window.__testAuctionLineChart, bindChartControls: sandbox.window.__testBindAuctionChartControls, buildChartPath: sandbox.window.__testBuildAuctionChartPath };
 }
 
 test("seller revenue ranking stays hidden while auction market sections render", () => {
@@ -96,7 +96,8 @@ test("market analytics render summary, period controls, charts and accessible ho
   assert.ok(html.includes("Аналитика рынка"), html);
   assert.ok(html.includes('data-auction-market-period="hour"'), html);
   assert.ok(html.includes("Медианная цена за штуку"), html);
-  assert.ok(html.includes('data-auction-chart-point="1"'), html);
+  assert.ok(html.includes('data-auction-chart-hit-area tabindex="0" role="slider"'), html);
+  assert.ok(!html.includes("auction-chart-dot"), html);
   assert.ok(html.includes("Предметы с наибольшей суммой витрины"), html);
   assert.ok(html.includes('data-auction-item="sword"'), html);
 });
@@ -191,10 +192,11 @@ test("auction chart positions points by elapsed time and shows five evenly space
     { observed_at: "2026-11-14T10:00:00Z", value: 10 },
   ], "value", "Цена", "");
 
-  const markers = [...html.matchAll(/data-chart-index="([0-9]+)" data-chart-x="([^"]+)"/g)];
-  assert.equal(markers.length, 3, html);
-  assert.deepEqual(markers.map(match => Number(match[1])), [0, 1, 2]);
-  const x = markers.map(match => Number(match[2]));
+  const pointMatch = html.match(/data-chart-points='([^']+)'/);
+  assert.ok(pointMatch, html);
+  const points = JSON.parse(pointMatch[1]);
+  assert.equal(points.length, 3);
+  const x = points.map(point => point.x);
   assert.ok(Math.abs(x[0] - 82) < 0.01, JSON.stringify(x));
   assert.ok(Math.abs(x[1] - (82 + 894 / 9)) < 0.01, JSON.stringify(x));
   assert.ok(Math.abs(x[2] - 976) < 0.01, JSON.stringify(x));
@@ -214,9 +216,9 @@ test("auction chart keeps duplicate timestamps at the same horizontal coordinate
     { observed_at: "2026-11-14T10:00:00Z", value: 12 },
     { observed_at: "2026-11-14T10:00:00Z", value: 18 },
   ], "value", "Цена", "");
-  const markers = [...html.matchAll(/data-chart-index="([0-9]+)" data-chart-x="([^"]+)"/g)];
-  assert.equal(markers.length, 2);
-  assert.equal(Number(markers[0][2]), Number(markers[1][2]));
+  const points = JSON.parse(html.match(/data-chart-points='([^']+)'/)[1]);
+  assert.equal(points.length, 2);
+  assert.equal(points[0].x, points[1].x);
   assert.equal((html.match(/data-chart-time-tick="1"/g) || []).length, 5);
 });
 
@@ -390,4 +392,48 @@ test("auction chart data and metric choices stay visible as segmented buttons", 
   assert.ok(html.includes('data-auction-chart-metric="total_quantity"'), html);
   assert.ok(!html.includes('<select data-auction-chart-data-mode'), html);
   assert.ok(!html.includes('<select data-auction-chart-metric'), html);
+});
+
+
+test("dense auction series use a shape-preserving smooth curve without visible point markers", () => {
+  const renderer = loadAuctionRenderer();
+  const points = Array.from({ length: 60 }, (_, index) => ({
+    observed_at: new Date(Date.UTC(2026, 10, 14, 10, index)).toISOString(),
+    value: 100 + Math.sin(index / 4) * 12 + (index % 9 === 0 ? 4 : 0),
+  }));
+  const html = renderer.renderLineChart(points, "value", "Цена");
+  const path = html.match(/<path d="([^"]+)" class="auction-chart-line"/)?.[1];
+  assert.ok(path, html);
+  assert.match(path, / C/, "dense series should use cubic Bezier segments");
+  assert.equal((path.match(/ C/g) || []).length, points.length - 1);
+  assert.ok(!html.includes("auction-chart-dot"), "point markers must be absent");
+  assert.ok(!html.includes("data-auction-chart-point"), "point marker nodes must be absent");
+  assert.ok(!html.includes("auction-chart-active-dot"), "hover dots must be absent");
+  assert.ok(html.includes('data-auction-chart-hit-area tabindex="0" role="slider"'));
+  const chartPoints = JSON.parse(html.match(/data-chart-points='([^']+)'/)[1]);
+  assert.equal(chartPoints.length, points.length, "all source samples remain available for tooltips");
+});
+
+test("small auction series stay linear and have no visible point markers", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.renderLineChart([
+    { observed_at: "2026-11-14T10:00:00Z", value: 10 },
+    { observed_at: "2026-11-14T10:01:00Z", value: 14 },
+    { observed_at: "2026-11-14T10:02:00Z", value: 12 },
+  ], "value", "Цена");
+  const path = html.match(/<path d="([^"]+)" class="auction-chart-line"/)?.[1];
+  assert.match(path, /^M[^C]+ L/);
+  assert.ok(!html.includes("auction-chart-dot"));
+  assert.ok(!html.includes("auction-chart-active-dot"));
+});
+
+test("smoothing falls back to straight segments when timestamps duplicate", () => {
+  const renderer = loadAuctionRenderer();
+  const points = Array.from({ length: 30 }, (_, index) => ({
+    x: index === 15 ? 14 : index,
+    y: 100 + Math.sin(index / 3) * 10,
+  }));
+  const path = renderer.buildChartPath(points, 24);
+  assert.ok(!path.includes(" C"));
+  assert.ok(path.includes(" L"));
 });

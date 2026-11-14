@@ -257,7 +257,6 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .auction-chart-gridline { stroke: var(--border); stroke-width: 1; }
 .auction-chart-axis { fill: var(--muted); font-size: 11px; font-weight: 500; }
 .auction-chart-line { fill: none; stroke: var(--accent-strong); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.auction-chart-dot { fill: var(--accent); stroke: #172233; stroke-width: 2; }
 .auction-history-note { margin: 1px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .auction-item-card { width: 100%; text-align: left; color: inherit; cursor: pointer; }
 @media (max-width: 520px) {
@@ -406,8 +405,6 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .auction-market-analytics-card > .auction-chart-toolbar p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
 .auction-market-chart-grid { grid-template-columns: repeat(auto-fit,minmax(280px,1fr)); }
 .auction-chart-tooltip { min-height: 25px; padding: 5px 7px; margin-top: 4px; border-radius: 6px; background: rgba(95,139,194,.09); color: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
-.auction-chart-dot { cursor: crosshair; transition: r .12s ease, fill .12s ease; }
-.auction-chart-dot:hover, .auction-chart-dot:focus, .auction-chart-dot.is-selected { r: 6; fill: var(--accent-strong); outline: none; }
 .auction-market-breakdowns { display: grid; grid-template-columns: repeat(auto-fit,minmax(230px,1fr)); gap: 12px; margin-top: 18px; }
 .auction-breakdown { min-width: 0; }
 .auction-breakdown h4 { margin: 0 0 9px; font-size: 12px; }
@@ -461,7 +458,6 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .auction-market-chart-toolbar { align-items: end; }
 .auction-chart-hit-area { fill: transparent; pointer-events: all; cursor: crosshair; }
 .auction-chart-crosshair { stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 5 4; pointer-events: none; }
-.auction-chart-active-dot { fill: var(--accent-strong); stroke: #e8eef7; stroke-width: 2; pointer-events: none; }
 .auction-chart-tooltip { min-height: 28px; font-size: 11px; }
 .auction-item-result { align-items: center; min-height: 56px; }
 .auction-item-result-open { flex: 0 0 auto; color: var(--muted); font-size: 10px; white-space: nowrap; }
@@ -504,3 +500,8 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
   .auction-chart-toolbar.auction-chart-toolbar-stacked .auction-history-chart-options { max-width: 100%; }
   .auction-chart-toolbar.auction-chart-toolbar-stacked .auction-history-chart-option { white-space: normal; }
 }
+
+
+/* Markerless graph: transparent hit area remains keyboard-accessible. */
+.auction-chart-hit-area { fill: transparent; pointer-events: all; cursor: crosshair; outline: none; }
+.auction-chart-hit-area:focus-visible { stroke: var(--accent-strong); stroke-width: 1; stroke-dasharray: 4 4; }
