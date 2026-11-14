@@ -216,3 +216,42 @@ test("auction chart keeps duplicate timestamps at the same horizontal coordinate
   assert.equal(Number(markers[0][2]), Number(markers[1][2]));
   assert.equal((html.match(/data-chart-time-tick="1"/g) || []).length, 5);
 });
+
+
+test("auction item history uses one large chart with a selectable metric", () => {
+  const renderer = loadAuctionRenderer();
+  const html = renderer.renderProfile({
+    available: true,
+    item: { item_id: "sword", name: "Меч" },
+    current: {},
+    history: [
+      { observed_at: "2026-11-14T10:00:00Z", average_price: 35, active_lots: 4, total_quantity: 8 },
+      { observed_at: "2026-11-14T10:02:00Z", average_price: 42, active_lots: 5, total_quantity: 11 },
+    ],
+  });
+
+  assert.equal((html.match(/class="auction-line-chart"/g) || []).length, 1, html);
+  assert.equal((html.match(/class="auction-chart-single"/g) || []).length, 1, html);
+  assert.ok(html.includes('data-auction-chart-metric'), html);
+  assert.ok(html.includes('value="average_price" selected'), html);
+  assert.ok(html.includes('value="active_lots"'), html);
+  assert.ok(html.includes('value="total_quantity"'), html);
+  assert.ok(html.includes("Средняя цена за штуку"), html);
+  assert.ok(html.includes('data-auction-chart-period="week"'), html);
+});
+
+test("auction item history metric selection changes the graph's data series", () => {
+  const renderer = loadAuctionRenderer();
+  const profile = {
+    available: true,
+    item: { item_id: "sword", name: "Меч" },
+    current: {},
+    history: [
+      { observed_at: "2026-11-14T10:00:00Z", average_price: 35, active_lots: 4, total_quantity: 8 },
+    ],
+  };
+  const lotsHtml = renderer.renderProfile(profile, "all", "active_lots");
+  assert.equal((lotsHtml.match(/class="auction-line-chart"/g) || []).length, 1, lotsHtml);
+  assert.ok(lotsHtml.includes("<h4>Количество новых активных лотов</h4>"), lotsHtml);
+  assert.ok(lotsHtml.includes('value="active_lots" selected'), lotsHtml);
+});
