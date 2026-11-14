@@ -13,6 +13,7 @@ function loadAuctionRenderer() {
   );
   const sandbox = {
     window: { activityChartUtils: require("../../app/web/static/activity-chart-utils.js") },
+    $: (selector, root) => root.querySelector(selector),
     numberText: value => String(value ?? 0),
     metric: (label, value) => `<div>${label}: ${value}</div>`,
     empty: title => `<div>${title}</div>`,
@@ -24,8 +25,8 @@ function loadAuctionRenderer() {
     dateText: value => String(value ?? ""),
   };
   vm.createContext(sandbox);
-  vm.runInContext(source + "\nwindow.__testRenderAuctionItemProfile = renderAuctionItemProfile;\nwindow.__testAuctionLineChart = auctionLineChart;", sandbox, { filename: "auction-items.js" });
-  return { ...sandbox.window.auctionItemStats, renderProfile: sandbox.window.__testRenderAuctionItemProfile, renderLineChart: sandbox.window.__testAuctionLineChart };
+  vm.runInContext(source + "\nwindow.__testRenderAuctionItemProfile = renderAuctionItemProfile;\nwindow.__testAuctionLineChart = auctionLineChart;\nwindow.__testBindAuctionChartControls = bindAuctionChartControls;", sandbox, { filename: "auction-items.js" });
+  return { ...sandbox.window.auctionItemStats, renderProfile: sandbox.window.__testRenderAuctionItemProfile, renderLineChart: sandbox.window.__testAuctionLineChart, bindChartControls: sandbox.window.__testBindAuctionChartControls };
 }
 
 test("seller revenue ranking stays hidden while auction market sections render", () => {
@@ -292,6 +293,62 @@ test("auction item history can switch between new listings and overall market st
   assert.ok(newLots.includes('data-auction-chart-period="week"'), newLots);
 });
 
+
+test("auction item chart controls update metric, period and data mode without rebuilding the item profile", () => {
+  const renderer = loadAuctionRenderer();
+  const now = new Date().toISOString();
+  const profile = {
+    available: true,
+    item: { item_id: "sword", name: "Меч" },
+    current: {},
+    history: [{ observed_at: now, average_price: 25, active_lots: 4, total_quantity: 8 }],
+    cohort_history: {
+      week: [{ observed_at: now, average_price: 20, active_lots: 2, total_quantity: 3 }],
+      day: [{ observed_at: now, average_price: 22, active_lots: 3, total_quantity: 5 }],
+      hour: [{ observed_at: now, average_price: 24, active_lots: 4, total_quantity: 7 }],
+    },
+  };
+  const chartBox = { innerHTML: "" };
+  const listeners = {};
+  const target = {
+    dataset: { auctionChartDataMode: "overall", auctionChartMetric: "average_price", auctionChartPeriod: "all" },
+    __auctionProfile: profile,
+    innerHTML: "profile-shell-stays",
+    addEventListener(type, callback) { listeners[type] = callback; },
+    contains(element) { return Boolean(element && element.isChartControl); },
+    querySelector(selector) { return selector === ".auction-item-chart-history" ? chartBox : null; },
+  };
+  const root = { querySelector(selector) { return selector === "#auction-item-profile" ? target : null; } };
+  renderer.bindChartControls(root);
+
+  const click = dataset => {
+    const button = { isChartControl: true, dataset };
+    const event = {
+      target: { closest: () => button },
+      prevented: false,
+      preventDefault() { this.prevented = true; },
+    };
+    listeners.click(event);
+    assert.equal(event.prevented, true);
+  };
+
+  click({ auctionChartMetric: "active_lots" });
+  assert.equal(target.dataset.auctionChartMetric, "active_lots");
+  assert.ok(chartBox.innerHTML.includes('data-auction-chart-metric="active_lots" aria-pressed="true"'));
+  assert.ok(chartBox.innerHTML.includes("<h4>Активные лоты</h4>"));
+
+  click({ auctionChartDataMode: "new_lots" });
+  assert.equal(target.dataset.auctionChartDataMode, "new_lots");
+  assert.equal(target.dataset.auctionChartPeriod, "week");
+  assert.ok(chartBox.innerHTML.includes('data-auction-chart-data-mode="new_lots" aria-pressed="true"'));
+  assert.ok(chartBox.innerHTML.includes("Количество новых активных лотов"));
+
+  click({ auctionChartPeriod: "hour" });
+  assert.equal(target.dataset.auctionChartPeriod, "hour");
+  assert.ok(chartBox.innerHTML.includes('data-auction-chart-period="hour" aria-pressed="true"'));
+  assert.equal(target.innerHTML, "profile-shell-stays");
+});
+
 test("new-lot mode falls back to the longest available cohort when period is all", () => {
   const renderer = loadAuctionRenderer();
   const html = renderer.renderProfile({
@@ -321,6 +378,9 @@ test("auction chart data and metric choices stay visible as segmented buttons", 
     ],
   });
 
+  assert.ok(html.includes('class="auction-chart-toolbar auction-chart-toolbar-stacked"'), html);
+  assert.ok(html.indexOf('Общая динамика всех активных объявлений') < html.indexOf('class="auction-history-chart-controls"'), html);
+  assert.ok(html.includes('class="auction-item-chart-history"'), html);
   assert.ok(html.includes('role="group" aria-label="Тип данных истории аукциона"'), html);
   assert.ok(html.includes('data-auction-chart-data-mode="overall"'), html);
   assert.ok(html.includes('data-auction-chart-data-mode="new_lots"'), html);

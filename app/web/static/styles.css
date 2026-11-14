@@ -479,3 +479,28 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
   .auction-market-chart-single .auction-line-chart, .auction-chart-single .auction-line-chart { min-height: 190px; }
   .auction-item-result-open { display: none; }
 }
+
+
+/* Keep item-chart controls in a stable row beneath the changing description. */
+.auction-chart-toolbar.auction-chart-toolbar-stacked {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 12px;
+}
+.auction-chart-toolbar.auction-chart-toolbar-stacked .auction-history-chart-controls {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.auction-chart-toolbar.auction-chart-toolbar-stacked .auction-history-chart-choice {
+  align-items: flex-start;
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .auction-chart-toolbar.auction-chart-toolbar-stacked .auction-history-chart-controls { gap: 8px; }
+  .auction-chart-toolbar.auction-chart-toolbar-stacked .auction-history-chart-options { max-width: 100%; }
+  .auction-chart-toolbar.auction-chart-toolbar-stacked .auction-history-chart-option { white-space: normal; }
+}
