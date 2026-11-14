@@ -60,7 +60,6 @@ class AuctionModule(BaseModule):
                 active INTEGER NOT NULL DEFAULT 1
             );
             CREATE INDEX IF NOT EXISTS idx_auction_lots_seller ON auction_lots_current(seller_login);
-            CREATE INDEX IF NOT EXISTS idx_auction_lots_seller_active ON auction_lots_current(seller_login,active);
             CREATE INDEX IF NOT EXISTS idx_auction_lots_item ON auction_lots_current(item_id);
             CREATE INDEX IF NOT EXISTS idx_auction_lots_price ON auction_lots_current(price);
             CREATE TABLE IF NOT EXISTS auction_lot_observations (
@@ -204,6 +203,7 @@ class AuctionModule(BaseModule):
         lot_columns = {row["name"] for row in self.db.db.execute("PRAGMA table_info(auction_lots_current)")}
         if "active" not in lot_columns:
             self.db.db.execute("ALTER TABLE auction_lots_current ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+        self.db.db.execute("CREATE INDEX IF NOT EXISTS idx_auction_lots_seller_active ON auction_lots_current(seller_login,active)")
         lot_columns = {row["name"] for row in self.db.db.execute("PRAGMA table_info(auction_lots_current)")}
         for column in ("field_at", "field_u"):
             if column not in lot_columns:
