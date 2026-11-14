@@ -62,9 +62,11 @@ test("auction item charts offer a last-hour period", () => {
     item: { item_id: "test_item", name: "Тестовый предмет" },
     current: {},
     history: [],
-  });
+    cohort_history: { hour: [] },
+  }, "hour", "average_price", "new_lots");
   assert.ok(html.includes('data-auction-chart-period="hour"'), html);
-  assert.ok(html.includes("За последний час"), html);
+  assert.ok(html.includes("1 час"), html);
+  assert.ok(html.includes('value="new_lots" selected'), html);
 });
 
 
@@ -153,8 +155,8 @@ test("short item chart periods explain the new-listing cohort rather than all ac
       day: [{ observed_at: "2026-11-14T10:00:00Z", average_price: 50, active_lots: 2, total_quantity: 3 }],
     },
     history_point_count: 1,
-  }, "day");
-  assert.ok(html.includes("только лоты, впервые появившиеся внутри выбранного окна"), html);
+  }, "day", "average_price", "new_lots");
+  assert.ok(html.includes("впервые замеченные внутри скользящего окна"), html);
   assert.ok(html.includes("новых активных лотов"), html);
   assert.ok(html.includes("Более старые объявления не влияют"), html);
   assert.ok(html.includes("data-auction-chart-period=\"day\""), html);
@@ -252,7 +254,7 @@ test("auction item history metric selection changes the graph's data series", ()
   };
   const lotsHtml = renderer.renderProfile(profile, "all", "active_lots");
   assert.equal((lotsHtml.match(/class="auction-line-chart"/g) || []).length, 1, lotsHtml);
-  assert.ok(lotsHtml.includes("<h4>Количество новых активных лотов</h4>"), lotsHtml);
+  assert.ok(lotsHtml.includes("<h4>Активные лоты</h4>"), lotsHtml);
   assert.ok(lotsHtml.includes('value="active_lots" selected'), lotsHtml);
 });
 
