@@ -421,7 +421,15 @@ class GuildsModule(BaseModule):
         if not guild_ids:
             return
 
-        cursor = (_int(self.meta_get("detail_cursor")) or 0) % len(guild_ids)
+        # meta_get() reads SQLite TEXT, while _int() deliberately accepts only
+        # numeric API values. Parse the persisted cursor explicitly or every
+        # cycle falls back to zero and repeatedly fetches the first batch.
+        cursor_value = self.meta_get("detail_cursor")
+        try:
+            cursor_number = int(cursor_value) if cursor_value is not None else 0
+        except (TypeError, ValueError):
+            cursor_number = 0
+        cursor = max(0, cursor_number) % len(guild_ids)
         batch_size = min(self.detail_batch_size, len(guild_ids))
         players: dict[str, str | None] = {}
         consumed = 0
