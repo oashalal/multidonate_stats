@@ -100,9 +100,11 @@ async def auction_items(
     limit: int = Query(20, ge=1, le=100),
     rarity: str = Query("", max_length=32),
     slot: str = Query("", max_length=32),
+    sort: str = Query("activity", max_length=16),
+    offset: int = Query(0, ge=0, le=100000),
 ):
     module = _module_or_404(request, "auction")
-    return await module.search_items(q, limit, rarity, slot)
+    return await module.search_items(q, limit, rarity, slot, sort, offset)
 
 
 @router.get("/modules/auction/items/{item_id}")
