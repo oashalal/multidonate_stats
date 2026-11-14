@@ -63,6 +63,8 @@ class Settings:
     mine_interval_seconds: int = _env_int("MINE_INTERVAL_SECONDS", 180)
     arena_interval_seconds: int = _env_int("ARENA_INTERVAL_SECONDS", 300)
     chat_interval_seconds: int = _env_int("CHAT_INTERVAL_SECONDS", 30)
+    guilds_interval_seconds: int = _env_int("GUILDS_INTERVAL_SECONDS", 900)
+    guilds_detail_batch_size: int = _env_int("GUILDS_DETAIL_BATCH_SIZE", 8)
     chat_word_index_interval_seconds: int = _env_int("CHAT_WORD_INDEX_INTERVAL_SECONDS", 900)
     chat_db_max_bytes: int = _env_int("CHAT_DB_MAX_BYTES", 134217728)
     mine_context: str = os.getenv("MINE_CONTEXT", "home").strip() or "home"
@@ -77,7 +79,7 @@ class Settings:
 
     def __post_init__(self) -> None:
         if self.enabled_modules is None:
-            object.__setattr__(self, "enabled_modules", _csv(os.getenv("ENABLED_MODULES", "auction,city,mine,quest,chat")))
+            object.__setattr__(self, "enabled_modules", _csv(os.getenv("ENABLED_MODULES", "auction,city,mine,quest,chat,guilds")))
         else:
             object.__setattr__(self, "enabled_modules", {name.strip().lower() for name in self.enabled_modules if name.strip()})
         if not self.game_origin.startswith("https://"):
@@ -92,6 +94,10 @@ class Settings:
             raise ValueError("SNAPSHOT_RETENTION_DAYS не должен быть отрицательным")
         if self.chat_interval_seconds < 5:
             raise ValueError("CHAT_INTERVAL_SECONDS должен быть >= 5")
+        if self.guilds_interval_seconds < 60 or self.guilds_interval_seconds > 86400:
+            raise ValueError("GUILDS_INTERVAL_SECONDS должен быть от 60 до 86400")
+        if self.guilds_detail_batch_size < 1 or self.guilds_detail_batch_size > 20:
+            raise ValueError("GUILDS_DETAIL_BATCH_SIZE должен быть от 1 до 20")
         if self.chat_word_index_interval_seconds < 60 or self.chat_word_index_interval_seconds > 604800:
             raise ValueError("CHAT_WORD_INDEX_INTERVAL_SECONDS должен быть от 60 до 604800")
         if self.chat_db_max_bytes < 1024 * 1024 or self.chat_db_max_bytes > 1024 * 1024 * 1024:

@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from app.core.database import CoreDatabase
+from app.core.module import ModuleContext
+from app.modules.guilds.module import GuildsModule
+
+
+class FakeApi:
+    def __init__(self, responder):
+        self.responder = responder
+        self.calls = []
+
+    async def get_json(self, path, params=None):
+        params = dict(params or {})
+        self.calls.append((path, params))
+        return self.responder(path, params)
+
+
+class GuildsModuleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.core = CoreDatabase(self.root / "core.sqlite3")
+        asyncio.run(self.core.open())
+
+    def tearDown(self):
+        asyncio.run(self.core.close())
+        self.temp.cleanup()
+
+    def context(self, responder):
+        api = FakeApi(responder)
+        return ModuleContext(api=api, core_db=self.core, data_dir=self.root / "modules"), api
+
+    def test_collects_only_shared_guild_and_contract_fields(self):
+        index = {
+            "ok": True, "limit": 90,
+            "guilds": [{
+                "id": 10, "name": "Wolves", "tag": "WLF", "emblem": "e2",
+                "level": 8, "count": 2, "free": 88, "open": True,
+                "action": "join", "invited": True, "applied": True,
+                "login": "not_a_member",
+            }],
+            "mine": {"member": {"guild": 10, "login": "collector_only"}},
+            "mod": {"login": "moderator_only"},
+        }
+        detail = {
+            "ok": True,
+            "guild": {
+                "id": 10, "name": "Wolves", "tag": "WLF", "emblem": "e2",
+                "level": 8, "xp": 12345, "count": 2, "limit": 90,
+                "open": True, "descr": "Public guild", "secret": "drop",
+            },
+            "members": [
+                {"login": "alice", "name": "Alice", "role": "leader", "joinedAt": 1700000000000,
+                 "tid": "internal-1", "pending": True, "mutedUntil": 999, "mutedWhy": "secret"},
+                {"login": "bob", "name": "Bob", "role": "officer", "joinedAt": 1700000001000,
+                 "tid": "internal-2", "mutedWhy": "secret"},
+            ],
+            "me": {"login": "collector_only", "role": "leader", "can": {"kick": True}},
+            "requests": [{"login": "applicant_only"}],
+            "levels": {"steps": [1, 2, 3]},
+        }
+        board = {
+            "ok": True, "battleAt": 1800000000000, "closeAt": 1800003600000, "closed": False,
+            "guild": {"canTake": True, "login": "collector_only"},
+            "rules": {"min": 3, "minLevel": 5, "joinHours": 24, "secret": "drop"},
+            "contracts": [{
+                "cid": "contract-1", "kind": "hunt", "title": "Охота", "name": "Волк",
+                "place": "Лес", "desc": "Общий контракт", "battleAt": 1800000000000,
+                "enemy": "npc", "taken": 4, "mine": True,
+                "win": {"xp": 100, "coins": 200, "gxp": 50, "secret": 1},
+                "lose": {"xp": 10, "coins": 20}, "private": "drop",
+            }],
+        }
+
+        def responder(path, params):
+            if path == "/api/guilds":
+                return index
+            if path == "/api/guilds/war/board":
+                return board
+            if path == "/api/guilds/guild":
+                self.assertEqual(params, {"id": "10"})
+                return detail
+            raise AssertionError(f"Unexpected endpoint: {path}")
+
+        async def run():
+            ctx, api = self.context(responder)
+            module = GuildsModule(ctx)
+            await module.initialize()
+            await module.collect_once()
+            view = await module.normalized_view(20)
+
+            self.assertEqual(view["counts"]["guilds"], 1)
+            self.assertEqual(view["counts"]["active_memberships"], 2)
+            self.assertEqual(view["guilds"][0]["name"], "Wolves")
+            self.assertEqual(view["war_board"]["contracts"][0]["contract_id"], "contract-1")
+            profile = await module.player_profile("alice")
+            self.assertTrue(profile["available"])
+            self.assertEqual(profile["stats"]["active_guilds"], 1)
+            self.assertIsNotNone(await self.core.get_player("alice"))
+            self.assertIsNotNone(await self.core.get_player("bob"))
+            self.assertIsNone(await self.core.get_player("collector_only"))
+            self.assertIsNone(await self.core.get_player("not_a_member"))
+            self.assertEqual(
+                self.core.db.execute("SELECT COUNT(*) FROM player_activity WHERE source='guilds'").fetchone()[0],
+                0,
+            )
+            self.assertEqual({p for p, _ in api.calls}, {
+                "/api/guilds", "/api/guilds/war/board", "/api/guilds/guild",
+            })
+            self.assertFalse(any("citymon" in p for p, _ in api.calls))
+
+            snapshots = [json.loads(r[0]) for r in module.db.db.execute(
+                "SELECT payload_json FROM snapshots"
+            ).fetchall()]
+            encoded = json.dumps(snapshots, ensure_ascii=False)
+            for forbidden in (
+                "mine", "mod", "action", "invited", "applied", "me", "requests",
+                "pending", "mutedUntil", "mutedWhy", "tid", "secret", "canTake", "private",
+            ):
+                self.assertNotIn(f'"{forbidden}"', encoded)
+            await module.close()
+
+        asyncio.run(run())
+
+    def test_incomplete_roster_does_not_infer_departure(self):
+        async def run():
+            ctx, _ = self.context(lambda *_: {})
+            module = GuildsModule(ctx)
+            await module.initialize()
+            full = {
+                "ok": True, "guild": {"id": 7, "name": "Guild", "count": 2, "limit": 90},
+                "members": [{"login": "alice", "role": "leader"}, {"login": "bob", "role": "member"}],
+            }
+            await module._ingest_detail("7", full)
+            partial = {
+                "ok": True, "guild": {"id": 7, "name": "Guild", "count": 2, "limit": 90},
+                "members": [{"login": "alice", "role": "leader"}],
+                "me": {"login": "collector_only"},
+            }
+            await module._ingest_detail("7", partial)
+            bob = module.db.db.execute(
+                "SELECT active FROM guild_memberships WHERE guild_id='7' AND login='bob'"
+            ).fetchone()
+            self.assertEqual(bob["active"], 1)
+
+            final = {
+                "ok": True, "guild": {"id": 7, "name": "Guild", "count": 1, "limit": 90},
+                "members": [{"login": "alice", "role": "leader"}],
+            }
+            await module._ingest_detail("7", final)
+            bob = module.db.db.execute(
+                "SELECT active FROM guild_memberships WHERE guild_id='7' AND login='bob'"
+            ).fetchone()
+            event = module.db.db.execute(
+                "SELECT event_type FROM guild_member_events WHERE login='bob' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            self.assertEqual(bob["active"], 0)
+            self.assertEqual(event["event_type"], "missing_from_roster")
+            await module.close()
+
+        asyncio.run(run())
+
+    def test_player_profile_matches_exact_login(self):
+        async def run():
+            ctx, _ = self.context(lambda *_: {})
+            module = GuildsModule(ctx)
+            await module.initialize()
+            await module._ingest_detail("1", {
+                "ok": True, "guild": {"id": 1, "name": "One", "count": 1},
+                "members": [{"login": "a_b", "name": "A B", "role": "member"}],
+            })
+            await module._ingest_detail("2", {
+                "ok": True, "guild": {"id": 2, "name": "Two", "count": 1},
+                "members": [{"login": "axb", "name": "AXB", "role": "member"}],
+            })
+            own = await module.player_profile("a_b")
+            other = await module.player_profile("axb")
+            self.assertEqual([r["guild_id"] for r in own["memberships"]], ["1"])
+            self.assertEqual([r["guild_id"] for r in other["memberships"]], ["2"])
+            await module.close()
+
+        asyncio.run(run())
+
+
+if __name__ == "__main__":
+    unittest.main()
