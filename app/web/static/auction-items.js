@@ -343,7 +343,7 @@ function renderAuctionCharts(profile, period = "all", metricKey = "average_price
   ];
   const selectedMetric = metrics.find(row => row[0] === metricKey) || metrics[0];
 
-  let html = '<div class="auction-charts"><div class="auction-chart-toolbar">';
+  let html = '<div class="auction-charts"><div class="auction-chart-toolbar auction-chart-toolbar-stacked">';
   html += '<div class="section-heading"><span class="section-icon">⌁</span><div><h3>История аукциона</h3><p>' +
     (mode === "new_lots"
       ? "Учитываются только объявления, впервые замеченные внутри скользящего окна перед каждой точкой."
@@ -450,7 +450,7 @@ function renderAuctionItemProfile(profile, chartPeriod = "all", chartMetric = "a
     html += '<div class="auction-enhancement-grid">' + enhancementHtml + '</div></div>';
   }
 
-  html += renderAuctionCharts(profile, chartPeriod, chartMetric, chartDataMode);
+  html += '<div class="auction-item-chart-history">' + renderAuctionCharts(profile, chartPeriod, chartMetric, chartDataMode) + '</div>';
   html += '</div>';
   return html;
 }
@@ -560,9 +560,66 @@ async function loadAuctionItemProfile(itemId, root, enhancementKey = null) {
   }
 }
 
+
+function renderAuctionItemChart(target) {
+  if (!target || !target.__auctionProfile) return;
+  const chartBox = $(".auction-item-chart-history", target);
+  if (!chartBox) return;
+  const mode = target.dataset.auctionChartDataMode === "new_lots" ? "new_lots" : "overall";
+  const metric = ["average_price", "active_lots", "total_quantity"].includes(target.dataset.auctionChartMetric)
+    ? target.dataset.auctionChartMetric
+    : "average_price";
+  const periods = mode === "new_lots" ? ["week", "day", "hour"] : ["all", "week", "day", "hour"];
+  const period = periods.includes(target.dataset.auctionChartPeriod)
+    ? target.dataset.auctionChartPeriod
+    : (mode === "new_lots" ? "week" : "all");
+  target.dataset.auctionChartDataMode = mode;
+  target.dataset.auctionChartMetric = metric;
+  target.dataset.auctionChartPeriod = period;
+  chartBox.innerHTML = renderAuctionCharts(target.__auctionProfile, period, metric, mode);
+}
+
+function bindAuctionChartControls(root) {
+  const target = $("#auction-item-profile", root);
+  if (!target || target.__auctionChartControlsBound) return;
+  target.addEventListener("click", event => {
+    const control = event.target?.closest?.(
+      "[data-auction-chart-data-mode], [data-auction-chart-metric], [data-auction-chart-period]"
+    );
+    if (!control || !target.contains(control) || !target.__auctionProfile) return;
+
+    let mode = target.dataset.auctionChartDataMode === "new_lots" ? "new_lots" : "overall";
+    let metric = ["average_price", "active_lots", "total_quantity"].includes(target.dataset.auctionChartMetric)
+      ? target.dataset.auctionChartMetric
+      : "average_price";
+    let period = target.dataset.auctionChartPeriod || (mode === "new_lots" ? "week" : "all");
+
+    if (control.dataset.auctionChartDataMode) {
+      mode = control.dataset.auctionChartDataMode === "new_lots" ? "new_lots" : "overall";
+      if (mode === "new_lots" && period === "all") period = "week";
+    } else if (control.dataset.auctionChartMetric) {
+      const nextMetric = control.dataset.auctionChartMetric;
+      if (["average_price", "active_lots", "total_quantity"].includes(nextMetric)) metric = nextMetric;
+    } else if (control.dataset.auctionChartPeriod) {
+      period = control.dataset.auctionChartPeriod;
+    }
+
+    const availablePeriods = mode === "new_lots" ? ["week", "day", "hour"] : ["all", "week", "day", "hour"];
+    if (!availablePeriods.includes(period)) period = mode === "new_lots" ? "week" : "all";
+
+    target.dataset.auctionChartDataMode = mode;
+    target.dataset.auctionChartMetric = metric;
+    target.dataset.auctionChartPeriod = period;
+    event.preventDefault();
+    renderAuctionItemChart(target);
+  });
+  target.__auctionChartControlsBound = true;
+}
+
 function bindAuctionItemControls(root) {
   const input = $("#auction-item-search", root);
   if (!input) return;
+  bindAuctionChartControls(root);
   const runSearch = () => loadAuctionItemSearch(input.value, root);
   input.addEventListener("input", () => {
     clearTimeout(state.auctionItemTimer);
@@ -600,56 +657,6 @@ function bindAuctionItemControls(root) {
           root.__auctionMarketPeriod = period;
           marketBox.innerHTML = renderAuctionMarketAnalytics(
             analytics, period, root.__auctionMarketMetric || "median_unit_price"
-          );
-        }
-        return;
-      }
-
-      const dataModeButton = event.target.closest("[data-auction-chart-data-mode]");
-      if (dataModeButton && root.contains(dataModeButton)) {
-        const target = $("#auction-item-profile", root);
-        if (target && target.__auctionProfile) {
-          const mode = dataModeButton.dataset.auctionChartDataMode === "new_lots" ? "new_lots" : "overall";
-          const period = mode === "new_lots" && (target.dataset.auctionChartPeriod || "all") === "all"
-            ? "week" : (target.dataset.auctionChartPeriod || "all");
-          target.dataset.auctionChartDataMode = mode;
-          target.dataset.auctionChartPeriod = period;
-          target.innerHTML = renderAuctionItemProfile(
-            target.__auctionProfile,
-            period,
-            target.dataset.auctionChartMetric || "average_price",
-            mode
-          );
-        }
-        return;
-      }
-
-      const itemMetricButton = event.target.closest("[data-auction-chart-metric]");
-      if (itemMetricButton && root.contains(itemMetricButton)) {
-        const target = $("#auction-item-profile", root);
-        if (target && target.__auctionProfile) {
-          const metric = itemMetricButton.dataset.auctionChartMetric || "average_price";
-          target.dataset.auctionChartMetric = metric;
-          target.innerHTML = renderAuctionItemProfile(
-            target.__auctionProfile,
-            target.dataset.auctionChartPeriod || "all",
-            metric,
-            target.dataset.auctionChartDataMode || "overall"
-          );
-        }
-        return;
-      }
-
-      const periodButton = event.target.closest("[data-auction-chart-period]");
-      if (periodButton && root.contains(periodButton)) {
-        const period = periodButton.dataset.auctionChartPeriod;
-        const target = $("#auction-item-profile", root);
-        const mode = target?.dataset.auctionChartDataMode || "overall";
-        const availablePeriods = mode === "new_lots" ? ["week", "day", "hour"] : ["all", "week", "day", "hour"];
-        if (target && target.__auctionProfile && availablePeriods.includes(period)) {
-          target.dataset.auctionChartPeriod = period;
-          target.innerHTML = renderAuctionItemProfile(
-            target.__auctionProfile, period, target.dataset.auctionChartMetric || "average_price", mode
           );
         }
         return;
