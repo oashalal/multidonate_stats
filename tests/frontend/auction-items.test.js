@@ -387,6 +387,7 @@ test("auction chart data and metric choices stay visible as segmented buttons", 
   assert.ok(html.includes('data-auction-chart-data-mode="overall"'), html);
   assert.ok(html.includes('data-auction-chart-data-mode="new_lots"'), html);
   assert.ok(html.includes('role="group" aria-label="Показатель истории аукциона"'), html);
+  assert.ok(html.includes('class="auction-history-chart-choice"><span>Период</span><div class="auction-chart-periods" role="group" aria-label="Период истории аукциона"'), html);
   assert.ok(html.includes('data-auction-chart-metric="average_price"'), html);
   assert.ok(html.includes('data-auction-chart-metric="active_lots"'), html);
   assert.ok(html.includes('data-auction-chart-metric="total_quantity"'), html);
