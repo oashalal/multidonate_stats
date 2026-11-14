@@ -113,6 +113,24 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .cell-sub { display: block; color: #75869b; font-size: 9px; margin-top: 3px; }
 .text-link { padding: 0; border: 0; color: #a9cdff; background: transparent; cursor: pointer; font-size: inherit; }
 .text-link:hover { text-decoration: underline; }
+
+.guild-ranking-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 9px; margin: 0 0 12px; }
+.guild-ranking-controls label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 10px; }
+.guild-ranking-controls select {
+  min-width: 245px; min-height: 36px; padding: 0 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: #0f1620; color: var(--text); font: inherit; font-size: 11px;
+}
+.guild-ranking-order {
+  min-height: 36px; padding: 0 11px; border: 1px solid var(--border); border-radius: 8px;
+  background: rgba(95,139,194,.10); color: var(--text); font: inherit; font-size: 11px; cursor: pointer;
+}
+.guild-ranking-order:hover { background: rgba(95,139,194,.18); }
+.guild-ranking-order:focus-visible, .guild-ranking-controls select:focus-visible {
+  outline: 2px solid var(--accent-strong); outline-offset: 2px;
+}
+.guild-ranking-count { padding: 0 2px 9px; color: var(--muted); font-size: 10px; }
+.guild-ranking-table { min-width: 1180px; }
+.guild-ranking-note { margin: 9px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
 .pill { white-space: nowrap; background: rgba(143,159,180,.12); color: #9eacc0; }
 .pill-good { color: #8dd8b4; background: rgba(82,174,130,.13); }
 .notice { margin-bottom: 3px; padding: 11px 14px; border: 1px solid rgba(222,183,107,.16); border-radius: 10px; color: #c9ad7a; background: rgba(153,117,48,.07); font-size: 11px; }
@@ -467,6 +485,11 @@ h1 { margin: 0; font-size: clamp(28px,3vw,36px); line-height: 1.12; letter-spaci
 .auction-enhancement-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(180px,1fr)); }
 .auction-profile-cohort-note { color: var(--muted); font-size: 10px; }
 @media (max-width: 640px) {
+  .guild-ranking-controls { align-items: stretch; }
+  .guild-ranking-controls label { flex: 1 1 100%; }
+  .guild-ranking-controls select { width: 100%; min-width: 0; }
+  .guild-ranking-order { align-self: flex-start; }
+  .guild-ranking-count { align-self: center; padding-bottom: 0; }
   .auction-market-chart-controls, .auction-history-chart-controls { align-items: stretch; width: 100%; }
   .auction-market-chart-controls label, .auction-history-chart-choice { flex: 1 1 100%; }
   .auction-market-chart-controls select { width: 100%; }
