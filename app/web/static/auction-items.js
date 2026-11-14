@@ -723,12 +723,6 @@ function bindAuctionItemControls(root) {
         return;
       }
 
-      const chartPoint = event.target.closest("[data-auction-chart-point]");
-      if (chartPoint && root.contains(chartPoint)) {
-        showAuctionChartPoint(chartPoint);
-        return;
-      }
-
       const button = event.target.closest("[data-auction-item]");
       if (button && root.contains(button)) {
         loadAuctionItemProfile(
