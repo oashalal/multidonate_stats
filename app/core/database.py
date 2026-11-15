@@ -407,6 +407,7 @@ class CoreDatabase:
                 for row in rows
             })
         return result
+
     async def get_player_activity(self, login: str, limit: int = 200) -> dict[str, Any]:
         normalized = valid_login(login)
         if not normalized:
