@@ -74,13 +74,19 @@ test("Russian plural forms of followers", () => {
   assert.equal(form(1000), "фолловеров");
 });
 
-test("profile chip appears only when followers are above zero", () => {
+test("profile chip links a confirmed channel and shows its follower count only when positive", () => {
   assert.equal(app.renderTwitchChip(undefined), "");
   assert.equal(app.renderTwitchChip(null), "");
   assert.equal(app.renderTwitchChip({ available: false }), "");
-  assert.equal(app.renderTwitchChip(section({ stats: { followers: 0 } })), "");
-  assert.equal(app.renderTwitchChip(section({ stats: {} })), "");
-  assert.equal(app.renderTwitchChip(section({ stats: { followers: -5 } })), "");
+
+  const zero = app.renderTwitchChip(section({ stats: { followers: 0 } }));
+  assert.match(zero, />Twitch<\/a>/);
+  assert.match(zero, /href="https:\/\/www\.twitch\.tv\/alice"/);
+  assert.doesNotMatch(zero, /0 фолловер/);
+
+  const unknown = app.renderTwitchChip(section({ stats: {} }));
+  assert.match(unknown, />Twitch<\/a>/);
+  assert.doesNotMatch(unknown, /фолловер/);
 
   const html = app.renderTwitchChip(section({ stats: { followers: 21 } }));
   assert.match(html, /Twitch · 21 фолловер</);
@@ -88,7 +94,7 @@ test("profile chip appears only when followers are above zero", () => {
   assert.match(html, /target="_blank" rel="noopener noreferrer"/);
   assert.doesNotMatch(html, /live-badge/);
 
-  const live = app.renderTwitchChip(section({ live: { viewer_count: 7, title: "t" } }));
+  const live = app.renderTwitchChip(section({ live: { viewer_count: 7, title: "t" }, stats: { followers: 0 } }));
   assert.match(live, /live-badge/);
   assert.match(live, /В ЭФИРЕ · 7/);
 });
@@ -120,6 +126,15 @@ test("profile tab shows followers, rank, channel type and live block", () => {
   const plain = app.renderTwitchProfile(section({ channel: { login: "bob", broadcaster_type: "" }, live: null }));
   assert.match(plain, /Обычный канал/);
   assert.doesNotMatch(plain, /twitch-live-banner/);
+
+  const zeroFollowers = app.renderTwitchProfile(section({
+    stats: { followers: 0, rank: null, ranked_players: 3 },
+    channel: { login: "carol", broadcaster_type: "" },
+  }));
+  assert.match(zeroFollowers, /Открыть канал на Twitch/);
+  assert.match(zeroFollowers, /href="https:\/\/www\.twitch\.tv\/carol"/);
+  assert.doesNotMatch(zeroFollowers, /Фолловеров/);
+  assert.doesNotMatch(zeroFollowers, /Место среди игроков/);
 });
 
 test("duration and competition ranking helpers", () => {

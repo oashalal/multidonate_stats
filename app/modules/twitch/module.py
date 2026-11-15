@@ -382,18 +382,19 @@ class TwitchModule(BaseModule):
         db = self.db.db
         row = db.execute(
             """SELECT login, display_name, broadcaster_type, followers, followers_checked_at
-               FROM twitch_channels WHERE login=? COLLATE NOCASE AND status='found' AND followers > 0""",
+               FROM twitch_channels WHERE login=? COLLATE NOCASE AND status='found'""",
             (normalized,),
         ).fetchone()
         if row is None:
             # Профиль показывает Twitch только при подтверждённых фолловерах > 0.
             return unavailable
-        followers = int(row["followers"])
+        followers = int(row["followers"]) if row["followers"] is not None else None
         ranking = db.execute(
             """SELECT COUNT(*) AS ranked, COALESCE(SUM(followers > ?), 0) AS ahead
                FROM twitch_channels WHERE status='found' AND followers > 0""",
-            (followers,),
+            (followers or 0,),
         ).fetchone()
+        has_followers = followers is not None and followers > 0
         _, live_fresh = self._live_state()
         stream = db.execute(
             "SELECT title, game_name, viewer_count, started_at FROM twitch_streams WHERE login=? COLLATE NOCASE",
@@ -408,7 +409,7 @@ class TwitchModule(BaseModule):
             },
             "stats": {
                 "followers": followers,
-                "rank": int(ranking["ahead"]) + 1,
+                "rank": int(ranking["ahead"]) + 1 if has_followers else None,
                 "ranked_players": int(ranking["ranked"]),
             },
             "followers_checked_at": row["followers_checked_at"],

@@ -432,10 +432,26 @@ class ReadModelTests(TwitchModuleTestCase):
         await module.collect_once()
         return module
 
-    async def test_profile_is_available_only_when_followers_are_positive(self):
+    async def test_profile_shows_confirmed_channel_even_without_followers(self):
         module = await self.seeded()
         carol = await module.player_profile("carol")
-        self.assertEqual(carol, {"available": False, "stats": {}, "observations": [], "events": []})
+        self.assertTrue(carol["available"])
+        self.assertEqual(
+            carol["channel"],
+            {"login": "carol", "display_name": "Carol", "broadcaster_type": ""},
+        )
+        self.assertEqual(
+            carol["stats"], {"followers": 0, "rank": None, "ranked_players": 3},
+        )
+
+        # A channel remains visible while its follower metric is awaiting collection.
+        module.db.db.execute("UPDATE twitch_channels SET followers=NULL WHERE login='carol'")
+        module.db.db.commit()
+        carol_without_metric = await module.player_profile("carol")
+        self.assertTrue(carol_without_metric["available"])
+        self.assertIsNone(carol_without_metric["stats"]["followers"])
+        self.assertIsNone(carol_without_metric["stats"]["rank"])
+
         for missing in ("erin", "nobody", "bad login!", "UPPER.dot", ""):
             self.assertFalse((await module.player_profile(missing))["available"])
 
