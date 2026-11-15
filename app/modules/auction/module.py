@@ -254,16 +254,10 @@ class AuctionModule(BaseModule):
         db.execute("CREATE INDEX IF NOT EXISTS idx_auction_lot_obs_seller ON auction_lot_observations(seller_login, last_seen_at DESC)")
 
     def player_logins(self, payload: Any) -> set[str]:
-        found: set[str] = set()
-        if isinstance(payload, dict):
-            lots = payload.get("lots")
-            if isinstance(lots, list):
-                for lot in lots:
-                    if isinstance(lot, dict):
-                        login = valid_login(lot.get("s"))
-                        if login:
-                            found.add(login)
-        return found
+        # Auction sellers are registered from normalized lots in _ingest_auction.
+        # Generic snapshot discovery would otherwise emit passive observation
+        # activity every time the same marketplace list is polled.
+        return set()
 
     @staticmethod
     def _shared_payload(data: Any) -> dict[str, Any]:
