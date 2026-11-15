@@ -132,6 +132,7 @@ test("guild ranking sort changes metric and direction while keeping nulls last",
   assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Beta"));
   assert.equal(count.textContent, "Показано 3 из 3 гильдий");
 
+  listeners["button:click"]();
   select.value = "followers_total";
   listeners["select:change"]();
   assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Gamma"));
