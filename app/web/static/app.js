@@ -1402,7 +1402,7 @@ function renderTwitch(data) {
     { label: "Категория", render: r => escapeHtml(r.game_name || "—") },
     { label: "Название", render: r => `<span class="twitch-title">${escapeHtml(r.title || "—")}</span>` },
     { label: "В эфире", render: r => escapeHtml(twitchDuration(r.started_at)) },
-    { label: "Фолловеры", render: r => numberText(r.followers) },
+    { label: "Фолловеры", render: r => r.followers == null ? "—" : numberText(r.followers) },
   ], live, data.live_stale || !data.live_updated_at ? "Нет актуальных данных об эфирах." : "Сейчас никто из игроков не стримит.");
   const topTable = table([
     { label: "#", render: r => numberText(r.rank) },
@@ -1467,7 +1467,7 @@ async function loadModuleData(moduleId) {
   try {
     const [view, data] = await Promise.all([
       api(`/api/modules/${encodeURIComponent(moduleId)}/view`),
-      api(`/api/modules/${encodeURIComponent(moduleId)}/normalized?limit=100${moduleId === "chat" || moduleId === "mine" ? `&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}` : ""}`),
+      api(`/api/modules/${encodeURIComponent(moduleId)}/normalized?limit=${moduleId === "twitch" ? 2000 : 100}${moduleId === "chat" || moduleId === "mine" ? `&tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}` : ""}`),
     ]);
     if (seq !== state.seq.module) return;
     const summary = view.summary || {};

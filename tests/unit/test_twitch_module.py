@@ -488,12 +488,17 @@ class ReadModelTests(TwitchModuleTestCase):
         self.assertEqual([row["live_viewers"] for row in view["top"]], [90, 40, None])
         self.assertEqual([row["login"] for row in view["live"]], ["bob", "alice"])
         self.assertEqual(view["live"][0]["title"], "Bob live")
+        module.db.db.execute("UPDATE twitch_channels SET followers=NULL WHERE login='alice'")
+        module.db.db.commit()
+        unknown_live = await module.normalized_view(100)
+        self.assertIsNone(next(row for row in unknown_live["live"] if row["login"] == "alice")["followers"])
         self.assertFalse(view["live_stale"])
         self.assertNotIn("twitch_id", str(view))
 
         self.assertEqual(len((await module.normalized_view(1))["top"]), 1)
         self.assertEqual(len((await module.normalized_view(0))["top"]), 1)
         self.assertEqual(len((await module.normalized_view(10_000))["top"]), 3)
+        self.assertEqual(len((await module.normalized_view(2_000))["top"]), 3)
 
     async def test_stale_live_data_is_hidden(self):
         module = await self.seeded()
@@ -527,13 +532,16 @@ class ReadModelTests(TwitchModuleTestCase):
             tab = client.get("/api/modules/twitch/normalized?limit=2")
             profile = client.get("/api/players/alice")
             hidden = client.get("/api/players/carol")
-            bad_limit = client.get("/api/modules/twitch/normalized?limit=500")
+            full_list = client.get("/api/modules/twitch/normalized?limit=1000")
+            bad_limit = client.get("/api/modules/twitch/normalized?limit=2001")
             listing = client.get("/api/modules").json()
         finally:
             client.close()
 
         self.assertEqual(tab.status_code, 200)
         self.assertEqual([row["login"] for row in tab.json()["top"]], ["bob", "alice"])
+        self.assertEqual(full_list.status_code, 200)
+        self.assertEqual(len(full_list.json()["top"]), 3)
         self.assertEqual(bad_limit.status_code, 422)
         self.assertEqual(profile.status_code, 200)
         section = profile.json()["modules"]["twitch"]

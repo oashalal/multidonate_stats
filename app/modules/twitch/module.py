@@ -324,7 +324,7 @@ class TwitchModule(BaseModule):
 
     @measured_view("normalized_view")
     async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
-        limit = max(1, min(int(limit), 200))
+        limit = max(1, min(int(limit), 2000))
         db = self.db.db
         counts = db.execute(
             """SELECT COUNT(*) AS tracked,

@@ -116,7 +116,7 @@ async def module_view(request: Request, module_id: str):
 async def module_normalized(
     request: Request,
     module_id: str,
-    limit: int = Query(30, ge=1, le=200),
+    limit: int = Query(30, ge=1, le=2000),
     tz: str = Query("UTC", max_length=64),
 ):
     module = _module_or_404(request, module_id)
