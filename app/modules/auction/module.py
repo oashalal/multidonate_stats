@@ -385,7 +385,7 @@ class AuctionModule(BaseModule):
             with self.step("lots_deactivate"):
                 db.execute("UPDATE auction_lots_current SET active=0")
             sellers: dict[str, str] = {}
-            new_lot_sellers: dict[str, str] = {}
+            new_lot_activity: list[tuple[str, str]] = []
             with self.step("lots_upsert"):
                 for lot in lots:
                     if not isinstance(lot, dict) or lot.get("id") is None:
@@ -423,7 +423,7 @@ class AuctionModule(BaseModule):
                         seller_name = str(lot.get("sn") or seller)
                         sellers[seller] = seller_name
                         if is_new_lot:
-                            new_lot_sellers[seller] = seller_name
+                            new_lot_activity.append((seller, now))
 
             with self.step("players"):
                 # Current listings update the shared player registry, but their
@@ -431,9 +431,9 @@ class AuctionModule(BaseModule):
                 await self.ctx.core_db.add_players(
                     sellers, self.module_id, record_activity=False
                 )
-                if new_lot_sellers:
+                if new_lot_activity:
                     await self.ctx.core_db.record_player_activity(
-                        [(login, now) for login in sorted(new_lot_sellers)],
+                        new_lot_activity,
                         self.module_id,
                         kind="interaction",
                     )
