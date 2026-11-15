@@ -354,12 +354,24 @@ class CoreDatabase:
             self._record_activity(login, source, kind, observed_at)
         self.db.commit()
 
-    def get_activity_windows_for_logins(self, logins: Iterable[str]) -> dict[str, int]:
-        """Count distinct all-time 30-minute activity windows for the supplied players.
+    def get_activity_windows_for_logins(
+        self,
+        logins: Iterable[str],
+        *,
+        since: datetime | None = None,
+        until: datetime | None = None,
+    ) -> dict[str, int]:
+        """Count distinct 30-minute windows, excluding passive auction-listing sightings.
 
-        This matches the active_windows measure used by the public activity
-        ranking. Multiple sources in the same player/window count only once.
+        ``since`` and ``until`` define a rolling interval using UTC instants. A
+        stored bucket is included when its observed range overlaps that interval.
+        Historical auction ``observation`` rows remain untouched in storage, but
+        cannot make an existing listing look like new player activity.
         """
+        for label, value in (("since", since), ("until", until)):
+            if value is not None and value.tzinfo is None:
+                raise ValueError(f"{label} must be timezone-aware")
+
         normalized = sorted({
             login for raw in logins if (login := valid_login(raw))
         })
@@ -370,21 +382,31 @@ class CoreDatabase:
         for offset in range(0, len(normalized), batch_size):
             batch = normalized[offset:offset + batch_size]
             placeholders = ",".join("?" for _ in batch)
+            conditions = [
+                f"login IN ({placeholders})",
+                "NOT (source='auction' AND kind='observation')",
+            ]
+            params: list[str] = list(batch)
+            if since is not None:
+                conditions.append("julianday(last_seen_at) >= julianday(?)")
+                params.append(since.astimezone(timezone.utc).isoformat(timespec="milliseconds"))
+            if until is not None:
+                conditions.append("julianday(first_seen_at) < julianday(?)")
+                params.append(until.astimezone(timezone.utc).isoformat(timespec="milliseconds"))
             rows = self.db.execute(
                 f"""
                 SELECT login, COUNT(DISTINCT bucket_start) AS active_windows
                 FROM player_activity
-                WHERE login IN ({placeholders})
+                WHERE {" AND ".join(conditions)}
                 GROUP BY login
                 """,
-                batch,
+                params,
             ).fetchall()
             result.update({
                 str(row["login"]).casefold(): int(row["active_windows"] or 0)
                 for row in rows
             })
         return result
-
     async def get_player_activity(self, login: str, limit: int = 200) -> dict[str, Any]:
         normalized = valid_login(login)
         if not normalized:
@@ -481,6 +503,7 @@ class CoreDatabase:
                        COUNT(DISTINCT source) AS source_count
                 FROM player_activity
                 WHERE first_seen_at >= ? AND first_seen_at < ?
+                  AND NOT (source='auction' AND kind='observation')
                 """,
                 (timestamp(start), timestamp(end)),
             ).fetchone()
@@ -544,6 +567,7 @@ class CoreDatabase:
                 FROM player_activity AS activity
                 LEFT JOIN players ON players.login=activity.login
                 WHERE activity.first_seen_at >= ? AND activity.first_seen_at < ?
+                  AND NOT (activity.source='auction' AND activity.kind='observation')
                 GROUP BY activity.login
                 ORDER BY active_windows DESC, public_interactions DESC,
                          mine_presence_count DESC, observation_buckets DESC,
