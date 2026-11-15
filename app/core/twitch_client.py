@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from .config import Settings
+from .config import Settings, clean_token
 from .performance import CollectorPerformanceMetrics
 
 
@@ -48,12 +48,15 @@ class TwitchApiClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         if not settings.twitch_configured:
-            raise ValueError("TWITCH_CLIENT_ID и TWITCH_CLIENT_SECRET не заданы")
+            raise ValueError("Нужны TWITCH_CLIENT_ID и TWITCH_CLIENT_SECRET (или временно TWITCH_APP_TOKEN)")
         self.settings = settings
         self.performance_metrics = performance_metrics
         self.log = logging.getLogger("twitch_api")
         self._client_id = settings.twitch_client_id
         self._client_secret = settings.twitch_client_secret
+        # Секрет приоритетнее: токен получается и обновляется сам. Статический токен — запасной
+        # режим без обновления; при его истечении Twitch вернёт 401, и нужен новый токен.
+        self._static_token = "" if self._client_secret else clean_token(settings.twitch_app_token)
         self._token: str | None = None
         self._token_expires_at = 0.0
         self._token_lock = asyncio.Lock()
@@ -102,6 +105,8 @@ class TwitchApiClient:
         self._cooldown_until = max(self._cooldown_until, time.monotonic() + seconds)
 
     async def _ensure_token(self) -> str:
+        if self._static_token:
+            return self._static_token
         async with self._token_lock:
             if self._token and time.monotonic() < self._token_expires_at:
                 return self._token
@@ -140,7 +145,8 @@ class TwitchApiClient:
     def _raise_for_status(self, response: httpx.Response, path: str) -> None:
         code = response.status_code
         if code in (401, 403):
-            raise TwitchApiError(f"{path}: HTTP {code}; проверьте TWITCH_CLIENT_ID/TWITCH_CLIENT_SECRET и права токена", code)
+            hint = "TWITCH_APP_TOKEN истёк или не подходит к TWITCH_CLIENT_ID" if self._static_token else "проверьте TWITCH_CLIENT_ID/TWITCH_CLIENT_SECRET и права токена"
+            raise TwitchApiError(f"{path}: HTTP {code}; {hint}", code)
         if code in (429, 503):
             self._start_cooldown(response)
             raise TwitchApiError(f"{path}: HTTP {code}; запросы приостановлены", code)
@@ -164,7 +170,7 @@ class TwitchApiClient:
                     )
                 except httpx.HTTPError as exc:
                     raise TwitchApiError(f"{path}: {type(exc).__name__}") from None
-                if response.status_code == 401 and attempt == 0:
+                if response.status_code == 401 and attempt == 0 and not self._static_token:
                     # Token revoked or expired early: drop it and retry once with a fresh one.
                     self._token = None
                     continue
