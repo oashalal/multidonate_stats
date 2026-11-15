@@ -42,19 +42,22 @@ function rankingRows() {
     {
       guild_id: "1", name: "Alpha", tag: "ALP", guild_level: 8, guild_xp: 100,
       member_count: 2, followers_total: 450, roster_complete: true,
-      activity_windows: 12, active_lots: 1, mine_cells: 4,
+      activity_windows: 12, activity_windows_7d: 12, activity_windows_24h: 6,
+      active_lots: 1, mine_cells: 4,
       chat_messages: 5, total_player_levels: 17, players_with_level: 2,
     },
     {
       guild_id: "2", name: "Beta", tag: null, guild_level: 5, guild_xp: 50,
       member_count: 3, followers_total: null, roster_complete: true,
-      activity_windows: 8, active_lots: 10, mine_cells: 2,
+      activity_windows: 8, activity_windows_7d: 8, activity_windows_24h: 9,
+      active_lots: 10, mine_cells: 2,
       chat_messages: 9, total_player_levels: null, players_with_level: 0,
     },
     {
       guild_id: "3", name: "Gamma", tag: null, guild_level: 2, guild_xp: 5,
       member_count: 1, followers_total: 120, roster_complete: true,
-      activity_windows: 2, active_lots: 0, mine_cells: 0,
+      activity_windows: 2, activity_windows_7d: 2, activity_windows_24h: 1,
+      active_lots: 0, mine_cells: 0,
       chat_messages: 0, total_player_levels: 4, players_with_level: 1,
     },
   ];
@@ -117,6 +120,13 @@ test("guild ranking sort changes metric and direction while keeping nulls last",
   app.bindGuildRanking(root, { items: rankingRows() });
   assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Beta"));
   assert.equal(orderButton.textContent, "↓ По убыванию");
+
+  select.value = "activity_windows_7d";
+  listeners["select:change"]();
+  assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Beta"));
+  select.value = "activity_windows_24h";
+  listeners["select:change"]();
+  assert.ok(tbody.innerHTML.indexOf("Beta") < tbody.innerHTML.indexOf("Alpha"));
 
   select.value = "active_lots";
   listeners["select:change"]();
@@ -222,13 +232,14 @@ test("guild detail shows each member's activity measure", () => {
     followers_total: 100,
     sources: { twitch: true },
     members: [
-      { login: "active", display_name: "Active", role: "member", activity_windows: 7, followers: 100 },
-      { login: "quiet", display_name: "Quiet", role: "member", activity_windows: 1, followers: 0 },
+      { login: "active", display_name: "Active", role: "member", activity_windows: 7, activity_windows_7d: 7, activity_windows_24h: 4, followers: 100 },
+      { login: "quiet", display_name: "Quiet", role: "member", activity_windows: 1, activity_windows_7d: 1, activity_windows_24h: 0, followers: 0 },
     ],
   });
 
-  assert.ok(html.includes("Активность"));
-  assert.ok(html.includes("30-мин. интервалов"));
+  assert.ok(html.includes("Активность · 7 дней"));
+  assert.ok(html.includes("Активность · 24 часа"));
+  assert.ok(html.includes("уникальных интервалов"));
   assert.ok(html.includes(">7<"));
   assert.ok(html.includes(">1<"));
   assert.ok(html.includes("Сначала самые активные"));
