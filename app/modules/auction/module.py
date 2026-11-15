@@ -23,6 +23,9 @@ class AuctionModule(BaseModule):
     def __init__(self, ctx: ModuleContext):
         super().__init__(ctx)
         self._empty_lots_streak = 0
+        # window_key -> {(item_id, enhancement_key): (row_id, sample_hash, observed_at)}:
+        # the latest cohort row per position, so a cycle does not rescan the whole table.
+        self._cohort_latest: dict[str, dict[tuple[str, str], tuple[int, str, str]]] = {}
         self.interval_seconds = settings.auction_interval_seconds
 
     async def on_initialize(self) -> None:
@@ -232,6 +235,10 @@ class AuctionModule(BaseModule):
         # never plotted on the same chart as values with the previous meaning.
         if self.meta_migrate("auction_unit_price_history_schema", "1"):
             self.db.db.execute("DELETE FROM auction_item_samples")
+        if self.meta_migrate("drop_raw_auction_snapshots", "1"):
+            # Raw payloads are no longer stored and never were read. The freed pages are reused;
+            # the file shrinks only after a manual VACUUM (see docs/ARCHITECTURE.md).
+            self.db.db.execute("DELETE FROM snapshots WHERE endpoint='/api/auction'")
         self.db.db.commit()
         self.db.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
@@ -319,8 +326,15 @@ class AuctionModule(BaseModule):
             return
         with self.step("payload_filter"):
             auction = self._shared_payload(raw)
-        await self.save_snapshot("/api/auction", auction)
-        await self._ingest_auction(auction)
+        # The raw auction payload is intentionally not stored in `snapshots`: nothing reads it
+        # (all statistics come from the normalised tables) and it made up ~95% of the
+        # module database and of each cycle's WAL writes. Players are registered in
+        # `_ingest_auction` from the lot sellers.
+        try:
+            await self._ingest_auction(auction)
+        except Exception:
+            self._cohort_latest.clear()  # the cache may describe rows that were rolled back
+            raise
 
 
     async def _ingest_auction(self, data: dict[str, Any]) -> None:
@@ -905,78 +919,56 @@ class AuctionModule(BaseModule):
                 }
                 current[key] = metrics
 
-            latest_rows = db.execute(
-                """SELECT item_id,enhancement_key,sample_hash,observed_at
-                   FROM (
-                       SELECT item_id,enhancement_key,sample_hash,observed_at,
-                              ROW_NUMBER() OVER (
-                                  PARTITION BY item_id,enhancement_key
-                                  ORDER BY id DESC
-                              ) AS latest_rank
-                       FROM auction_item_listing_cohort_samples
-                       WHERE window_key=?
-                   )
-                   WHERE latest_rank=1""",
-                (window_key,),
-            ).fetchall()
-            previous = {
-                (str(row["item_id"]), str(row["enhancement_key"])): row
-                for row in latest_rows
-            }
+            previous = self._cohort_latest.get(window_key)
+            if previous is None:
+                latest_rows = db.execute(
+                    """SELECT s.id,s.item_id,s.enhancement_key,s.sample_hash,s.observed_at
+                       FROM (SELECT MAX(id) AS id FROM auction_item_listing_cohort_samples
+                             WHERE window_key=? GROUP BY item_id,enhancement_key) m
+                       INNER JOIN auction_item_listing_cohort_samples s ON s.id=m.id""",
+                    (window_key,),
+                ).fetchall()
+                previous = {
+                    (str(row["item_id"]), str(row["enhancement_key"])):
+                        (int(row["id"]), row["sample_hash"], row["observed_at"])
+                    for row in latest_rows
+                }
+                self._cohort_latest[window_key] = previous
 
-            inserts: list[tuple[Any, ...]] = []
-            updates: list[tuple[Any, ...]] = []
+            empty = {
+                "active_lots": 0, "total_quantity": 0, "priced_lots": 0,
+                "average_price": None, "min_price": None, "max_price": None,
+            }
+            heartbeats: list[tuple[Any, ...]] = []
             for key in current.keys() | previous.keys():
-                metrics = current.get(key, {
-                    "active_lots": 0,
-                    "total_quantity": 0,
-                    "priced_lots": 0,
-                    "average_price": None,
-                    "min_price": None,
-                    "max_price": None,
-                })
+                metrics = current.get(key, empty)
                 digest = payload_hash(metrics)
                 old = previous.get(key)
-                if old and old["sample_hash"] == digest:
+                if old and old[1] == digest:
                     try:
-                        elapsed = (
-                            moment - datetime.fromisoformat(old["observed_at"])
-                        ).total_seconds()
+                        elapsed = (moment - datetime.fromisoformat(old[2])).total_seconds()
                     except (TypeError, ValueError, OverflowError):
                         elapsed = 300
                     if 0 <= elapsed < 300:
-                        updates.append((observed_at, old["item_id"], window_key,
-                                        old["enhancement_key"], old["sample_hash"]))
+                        heartbeats.append((observed_at, old[0]))
                         continue
-
-                inserts.append((
-                    key[0], window_key, key[1], digest,
-                    metrics["active_lots"], metrics["total_quantity"], metrics["priced_lots"],
-                    metrics["average_price"], metrics["min_price"], metrics["max_price"],
-                    observed_at, observed_at,
-                ))
-
-            if updates:
-                db.executemany(
-                    """UPDATE auction_item_listing_cohort_samples
-                       SET last_seen_at=?,seen_count=seen_count+1
-                       WHERE item_id=? AND window_key=? AND enhancement_key=? AND sample_hash=?
-                         AND id=(SELECT MAX(id) FROM auction_item_listing_cohort_samples
-                                 WHERE item_id=? AND window_key=? AND enhancement_key=?
-                                   AND sample_hash=?)""",
-                    [
-                        (seen_at, item_id, window, enhancement, digest,
-                         item_id, window, enhancement, digest)
-                        for seen_at, item_id, window, enhancement, digest in updates
-                    ],
-                )
-            if inserts:
-                db.executemany(
+                cursor = db.execute(
                     """INSERT INTO auction_item_listing_cohort_samples
                        (item_id,window_key,enhancement_key,sample_hash,active_lots,total_quantity,
                         priced_lots,average_price,min_price,max_price,observed_at,last_seen_at)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    inserts,
+                    (key[0], window_key, key[1], digest,
+                     metrics["active_lots"], metrics["total_quantity"], metrics["priced_lots"],
+                     metrics["average_price"], metrics["min_price"], metrics["max_price"],
+                     observed_at, observed_at),
+                )
+                previous[key] = (int(cursor.lastrowid), digest, observed_at)
+
+            if heartbeats:
+                db.executemany(
+                    """UPDATE auction_item_listing_cohort_samples
+                       SET last_seen_at=?,seen_count=seen_count+1 WHERE id=?""",
+                    heartbeats,
                 )
 
     def _lots_wipe_pending(self, db: Any) -> bool:
@@ -1796,6 +1788,67 @@ class AuctionModule(BaseModule):
             "trade_items": trade_items,
         }
 
+    # Samples are written only when the state changes, so the price at the window start
+    # is the latest valid sample at or before it; only when a position appeared later does
+    # the earliest in-window sample become the baseline. Aggregations use the
+    # (item_id, enhancement_key, id) index instead of window functions over a CTE that was
+    # materialised several times (that form took >1 s on production data).
+    PRICE_MOVERS_SQL = """
+        WITH latest_any AS (
+            SELECT MAX(id) AS id FROM auction_item_enhancement_samples
+            GROUP BY item_id,enhancement_key
+        ),
+        current_pos AS (
+            SELECT s.item_id,s.enhancement_key
+            FROM latest_any a
+            INNER JOIN auction_item_enhancement_samples s ON s.id=a.id
+            WHERE s.active_lots>0
+        ),
+        stats AS (
+            SELECT item_id,enhancement_key,COUNT(*) AS point_count,MAX(id) AS last_id
+            FROM auction_item_enhancement_samples
+            WHERE active_lots>0 AND average_price>0
+            GROUP BY item_id,enhancement_key
+            HAVING COUNT(*)>=?
+        ),
+        at_start AS (
+            SELECT item_id,enhancement_key,MAX(id) AS id
+            FROM auction_item_enhancement_samples
+            WHERE active_lots>0 AND average_price>0 AND julianday(observed_at)<=julianday(?)
+            GROUP BY item_id,enhancement_key
+        ),
+        in_window AS (
+            SELECT item_id,enhancement_key,MIN(id) AS id
+            FROM auction_item_enhancement_samples
+            WHERE active_lots>0 AND average_price>0 AND julianday(observed_at)>julianday(?)
+            GROUP BY item_id,enhancement_key
+        ),
+        picked AS (
+            SELECT st.item_id,st.enhancement_key,st.point_count,st.last_id,
+                   COALESCE(a.id,w.id) AS first_id
+            FROM stats st
+            INNER JOIN current_pos cp
+              ON cp.item_id=st.item_id AND cp.enhancement_key=st.enhancement_key
+            LEFT JOIN at_start a
+              ON a.item_id=st.item_id AND a.enhancement_key=st.enhancement_key
+            LEFT JOIN in_window w
+              ON w.item_id=st.item_id AND w.enhancement_key=st.enhancement_key
+        ),
+        edges AS (
+            SELECT first_id AS sample_id,point_count,'first' AS edge FROM picked WHERE first_id IS NOT NULL
+            UNION ALL
+            SELECT last_id AS sample_id,point_count,'last' AS edge FROM picked
+        )
+        SELECT s.id,s.item_id,s.enhancement_key,s.enhancement,s.average_price,s.min_price,
+               s.max_price,s.active_lots,s.observed_at,
+               COALESCE(NULLIF(c.name,''),s.item_id) AS item_name,c.slot,c.rarity,
+               e.point_count,e.edge
+        FROM edges e
+        INNER JOIN auction_item_enhancement_samples s ON s.id=e.sample_id
+        LEFT JOIN auction_catalog_items c ON c.item_id=s.item_id
+        ORDER BY s.item_id,s.enhancement_key,s.observed_at,s.id,e.edge
+    """
+
     @measured_view("normalized_view")
     async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
         db = self.db.db
@@ -1818,82 +1871,11 @@ class AuctionModule(BaseModule):
         ).isoformat(timespec="milliseconds")
         with self.step("price_movers_sql"):
             movement_rows = db.execute(
-                """WITH latest_position AS (
-                       SELECT item_id,enhancement_key,active_lots,
-                              ROW_NUMBER() OVER (
-                                  PARTITION BY item_id,enhancement_key
-                                  ORDER BY observed_at DESC,id DESC
-                              ) AS latest_rank
-                       FROM auction_item_enhancement_samples
-                   ),
-                   valid_samples AS (
-                       SELECT s.id,s.item_id,s.enhancement_key,s.enhancement,s.average_price,
-                              s.min_price,s.max_price,s.active_lots,s.observed_at,
-                              COALESCE(NULLIF(c.name,''),s.item_id) AS item_name,c.slot,c.rarity
-                       FROM auction_item_enhancement_samples s
-                       INNER JOIN latest_position current_position
-                         ON current_position.item_id=s.item_id
-                        AND current_position.enhancement_key=s.enhancement_key
-                        AND current_position.latest_rank=1
-                        AND current_position.active_lots>0
-                       LEFT JOIN auction_catalog_items c ON c.item_id=s.item_id
-                       WHERE s.active_lots>0 AND s.average_price>0
-                   ),
-                   history_stats AS (
-                       SELECT item_id,enhancement_key,COUNT(*) AS point_count
-                       FROM valid_samples
-                       GROUP BY item_id,enhancement_key
-                   ),
-                   start_candidates AS (
-                       -- Samples are written only when the state changes, so the price at the
-                       -- window start is the latest sample at or before it. Only when the position
-                       -- appeared later does the earliest in-window sample become the baseline.
-                       SELECT id,item_id,enhancement_key,
-                              ROW_NUMBER() OVER (
-                                  PARTITION BY item_id,enhancement_key
-                                  ORDER BY CASE WHEN julianday(observed_at)<=julianday(?) THEN 0 ELSE 1 END,
-                                           CASE WHEN julianday(observed_at)<=julianday(?)
-                                                THEN -julianday(observed_at) ELSE julianday(observed_at) END,
-                                           id ASC
-                              ) AS start_rank
-                       FROM valid_samples
-                   ),
-                   latest_candidates AS (
-                       SELECT id,item_id,enhancement_key,
-                              ROW_NUMBER() OVER (
-                                  PARTITION BY item_id,enhancement_key
-                                  ORDER BY julianday(observed_at) DESC,id DESC
-                              ) AS latest_rank
-                       FROM valid_samples
-                   ),
-                   selected AS (
-                       SELECT s.id,s.item_id,s.enhancement_key,s.enhancement,s.average_price,
-                              s.min_price,s.max_price,s.active_lots,s.observed_at,
-                              s.item_name,s.slot,s.rarity,h.point_count,'first' AS edge
-                       FROM start_candidates b
-                       INNER JOIN valid_samples s ON s.id=b.id
-                       INNER JOIN history_stats h
-                         ON h.item_id=s.item_id AND h.enhancement_key=s.enhancement_key
-                       WHERE b.start_rank=1 AND h.point_count>=?
-                       UNION ALL
-                       SELECT s.id,s.item_id,s.enhancement_key,s.enhancement,s.average_price,
-                              s.min_price,s.max_price,s.active_lots,s.observed_at,
-                              s.item_name,s.slot,s.rarity,h.point_count,'last' AS edge
-                       FROM latest_candidates l
-                       INNER JOIN valid_samples s ON s.id=l.id
-                       INNER JOIN history_stats h
-                         ON h.item_id=s.item_id AND h.enhancement_key=s.enhancement_key
-                       WHERE l.latest_rank=1 AND h.point_count>=?
-                   )
-                   SELECT id,item_id,enhancement_key,enhancement,average_price,min_price,max_price,
-                          active_lots,observed_at,item_name,slot,rarity,point_count,edge
-                   FROM selected
-                   ORDER BY item_id,enhancement_key,observed_at,id,edge""",
+                self.PRICE_MOVERS_SQL,
                 (
+                    self.PRICE_MOVEMENT_MIN_POINTS,
                     window_start,
                     window_start,
-                    self.PRICE_MOVEMENT_MIN_POINTS,
-                    self.PRICE_MOVEMENT_MIN_POINTS,
                 ),
             ).fetchall()
         with self.step("price_movers_build"):

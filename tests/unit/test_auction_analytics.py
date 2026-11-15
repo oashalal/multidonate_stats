@@ -249,3 +249,44 @@ class AuctionAnalyticsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AuctionWriteOptimisationTests(unittest.TestCase):
+    def test_raw_payload_is_not_stored_and_old_snapshots_are_dropped(self):
+        async def scenario(auction):
+            await auction._ingest_auction({"lots": [lot("a", "sword", 100)]})
+            auction.db.db.commit()
+            return auction.db.db.execute(
+                "SELECT COUNT(*) FROM snapshots WHERE endpoint='/api/auction'"
+            ).fetchone()[0]
+
+        self.assertEqual(run_with_module(scenario), 0)
+
+    def test_cohort_cache_matches_database_and_heartbeat_updates_by_id(self):
+        async def scenario(auction):
+            await auction._ingest_auction({"lots": [lot("a", "sword", 100)]})
+            now = datetime.now(timezone.utc)
+            for offset in (0, 60, 120):
+                auction._record_item_listing_cohort_samples(
+                    (now + timedelta(seconds=offset)).isoformat(timespec="milliseconds")
+                )
+            auction.db.db.commit()
+            rows = auction.db.db.execute(
+                "SELECT window_key,seen_count FROM auction_item_listing_cohort_samples"
+                " WHERE item_id='sword' AND enhancement_key='all'"
+            ).fetchall()
+            # A cold cache (process restart) must continue the same rows instead of duplicating.
+            auction._cohort_latest.clear()
+            auction._record_item_listing_cohort_samples(
+                (now + timedelta(seconds=180)).isoformat(timespec="milliseconds")
+            )
+            auction.db.db.commit()
+            after = auction.db.db.execute(
+                "SELECT COUNT(*) FROM auction_item_listing_cohort_samples WHERE item_id='sword'"
+            ).fetchone()[0]
+            return [tuple(r) for r in rows], after
+
+        rows, after = run_with_module(scenario)
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(count == 4 for _window, count in rows))
+        self.assertEqual(after, 6)  # 3 windows x (all, unknown) positions
