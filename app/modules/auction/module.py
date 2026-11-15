@@ -254,16 +254,10 @@ class AuctionModule(BaseModule):
         db.execute("CREATE INDEX IF NOT EXISTS idx_auction_lot_obs_seller ON auction_lot_observations(seller_login, last_seen_at DESC)")
 
     def player_logins(self, payload: Any) -> set[str]:
-        found: set[str] = set()
-        if isinstance(payload, dict):
-            lots = payload.get("lots")
-            if isinstance(lots, list):
-                for lot in lots:
-                    if isinstance(lot, dict):
-                        login = valid_login(lot.get("s"))
-                        if login:
-                            found.add(login)
-        return found
+        # Auction sellers are registered from normalized lots in _ingest_auction.
+        # Generic snapshot discovery would otherwise emit passive observation
+        # activity every time the same marketplace list is polled.
+        return set()
 
     @staticmethod
     def _shared_payload(data: Any) -> dict[str, Any]:
@@ -391,12 +385,17 @@ class AuctionModule(BaseModule):
             with self.step("lots_deactivate"):
                 db.execute("UPDATE auction_lots_current SET active=0")
             sellers: dict[str, str] = {}
+            new_lot_activity: list[tuple[str, str]] = []
             with self.step("lots_upsert"):
                 for lot in lots:
                     if not isinstance(lot, dict) or lot.get("id") is None:
                         continue
                     lot_id = str(lot["id"])
                     seller = valid_login(lot.get("s"))
+                    is_new_lot = db.execute(
+                        "SELECT 1 FROM auction_lots_current WHERE lot_id=?",
+                        (lot_id,),
+                    ).fetchone() is None
                     digest = payload_hash(lot)
                     db.execute(
                         """INSERT INTO auction_lot_observations(lot_id,seller_login,payload_hash,first_seen_at,last_seen_at,seen_count,payload_json)
@@ -421,10 +420,23 @@ class AuctionModule(BaseModule):
                          lot.get("u"), lot.get("en"), json_dumps(lot.get("st")), json_dumps(lot), now, now),
                     )
                     if seller:
-                        sellers[seller] = str(lot.get("sn") or seller)
+                        seller_name = str(lot.get("sn") or seller)
+                        sellers[seller] = seller_name
+                        if is_new_lot:
+                            new_lot_activity.append((seller, now))
 
             with self.step("players"):
-                await self.ctx.core_db.add_players(sellers, self.module_id)
+                # Current listings update the shared player registry, but their
+                # continued presence is not a new activity signal.
+                await self.ctx.core_db.add_players(
+                    sellers, self.module_id, record_activity=False
+                )
+                if new_lot_activity:
+                    await self.ctx.core_db.record_player_activity(
+                        new_lot_activity,
+                        self.module_id,
+                        kind="interaction",
+                    )
             with self.step("item_samples"):
                 self._record_item_samples(affected_item_ids, now)
             with self.step("enhancement_samples"):

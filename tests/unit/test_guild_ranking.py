@@ -4,6 +4,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.core.config import settings
@@ -50,21 +51,24 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                         await module.initialize()
                         module.enabled = True
 
-                    now = utc_now()
+                    activity_now = datetime.now(timezone.utc)
+                    now = activity_now.isoformat(timespec="milliseconds")
                     await core.add_players(
                         ["alice", "bob", "carol"], "test", record_activity=False
                     )
                     await core.record_player_activity(
                         [
-                            ("alice", "2026-11-14T10:00:00+00:00"),
-                            ("alice", "2026-11-14T10:30:00+00:00"),
-                            ("bob", "2026-11-14T10:30:00+00:00"),
-                            ("carol", "2026-11-14T11:00:00+00:00"),
-                            ("carol", "2026-11-14T11:30:00+00:00"),
+                            ("alice", (activity_now - timedelta(days=3)).isoformat(timespec="milliseconds")),
+                            ("alice", (activity_now - timedelta(hours=2)).isoformat(timespec="milliseconds")),
+                            ("bob", (activity_now - timedelta(hours=4)).isoformat(timespec="milliseconds")),
+                            ("carol", (activity_now - timedelta(days=8)).isoformat(timespec="milliseconds")),
                         ],
                         "chat",
                         kind="interaction",
                     )
+                    # Legacy passive seller observations stay stored but must not
+                    # inflate either the weekly or daily guild activity totals.
+                    await core.add_players(["alice", "bob"], "auction")
 
                     guild_db = modules["guilds"].db.db
                     for guild_id, name, level, xp in (
@@ -166,6 +170,8 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                         "activity": True, "auction": True, "mine": True, "chat": True,
                         "twitch": True,
                     })
+                    self.assertEqual(rows["1"]["activity_windows_7d"], 3)
+                    self.assertEqual(rows["1"]["activity_windows_24h"], 2)
                     self.assertEqual(rows["1"]["activity_windows"], 3)
                     self.assertEqual(rows["1"]["active_lots"], 3)
                     self.assertEqual(rows["1"]["mine_cells"], 3)
@@ -180,13 +186,18 @@ class GuildRankingIntegrationTests(unittest.TestCase):
 
                     card = guild_detail(request, "1")
                     self.assertEqual(
-                        [(member["login"], member["activity_windows"]) for member in card["members"]],
-                        [("alice", 2), ("bob", 1)],
+                        [
+                            (member["login"], member["activity_windows_7d"], member["activity_windows_24h"])
+                            for member in card["members"]
+                        ],
+                        [("alice", 2, 1), ("bob", 1, 1)],
                     )
                     self.assertEqual(card["members"][0]["followers"], 125)
                     self.assertEqual(card["members"][1]["followers"], 0)
 
-                    self.assertEqual(rows["2"]["activity_windows"], 3)
+                    self.assertEqual(rows["2"]["activity_windows_7d"], 1)
+                    self.assertEqual(rows["2"]["activity_windows_24h"], 1)
+                    self.assertEqual(rows["2"]["activity_windows"], 1)
                     self.assertEqual(rows["2"]["active_lots"], 1)
                     self.assertEqual(rows["2"]["mine_cells"], 2)
                     self.assertEqual(rows["2"]["chat_messages"], 3)

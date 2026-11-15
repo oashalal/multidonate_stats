@@ -573,7 +573,11 @@ async function openPlayer(login) {
     const activityTimeline = activityEvents.slice(0, 100).map(event => {
       const source = SOURCE_LABELS[event.source] || event.source;
       const label = event.kind === "interaction"
-        ? (event.source === "mine" ? "Обнаружен среди копающих" : "Публичное сообщение")
+        ? (event.source === "mine"
+          ? "Обнаружен среди копающих"
+          : event.source === "auction"
+            ? "Выставил новый лот"
+            : "Публичное сообщение")
         : "Обнаружен в разделе";
       const time = event.first_seen_at === event.last_seen_at
         ? dateText(event.first_seen_at)
@@ -1210,7 +1214,8 @@ function guildRankingRow(row) {
     <td>${numberText(row.guild_xp)}</td>
     <td>${numberText(row.member_count)}</td>
     <td>${followers}</td>
-    <td>${numberText(row.activity_windows)}</td>
+    <td>${numberText(row.activity_windows_7d ?? row.activity_windows)}</td>
+    <td>${numberText(row.activity_windows_24h)}</td>
     <td>${numberText(row.active_lots)}</td>
     <td>${numberText(row.mine_cells)}</td>
     <td>${numberText(row.chat_messages)}</td>
@@ -1240,7 +1245,8 @@ function renderGuildDetail(data) {
       label: "Участник",
       render: member => `<button type="button" class="text-link" data-player="${escapeHtml(member.login)}">${escapeHtml(member.display_name || member.login)}</button><small class="cell-sub">@${escapeHtml(member.login)}</small>`,
     },
-    { label: "Активность", render: member => `${numberText(member.activity_windows)}<small class="cell-sub">30-мин. интервалов</small>` },
+    { label: "Активность · 7 дней", render: member => `${numberText(member.activity_windows_7d ?? member.activity_windows)}<small class="cell-sub">уникальных интервалов</small>` },
+    { label: "Активность · 24 часа", render: member => `${numberText(member.activity_windows_24h)}<small class="cell-sub">уникальных интервалов</small>` },
     { label: "Роль", render: member => escapeHtml(roles[member.role] || member.role || "—") },
     { label: "Фолловеры Twitch", render: member => numberText(member.followers) },
     { label: "Вступил", render: member => dateText(member.joined_at_ms) },
@@ -1267,7 +1273,7 @@ function renderGuildDetail(data) {
       ${description}
       <p class="guild-ranking-note">${escapeHtml(rosterStatus)} ${escapeHtml(followerNote)}</p>
       <div class="panel-head guild-detail-members-head">
-        <div><h3>Участники</h3><p>Сначала самые активные · по числу уникальных 30-минутных интервалов за всю историю наблюдений</p></div>
+        <div><h3>Участники</h3><p>Сначала самые активные за 7 дней; при равенстве учитывается активность за последние 24 часа</p></div>
         <span class="count-chip">${numberText(members.length)}</span>
       </div>
       ${memberRows}
@@ -1290,7 +1296,8 @@ function renderGuildRanking(ranking) {
     ["guild_level", "Уровень гильдии"],
     ["member_count", "Количество участников"],
     ["followers_total", "Сумма фолловеров участников"],
-    ["activity_windows", "Суммарная активность участников"],
+    ["activity_windows_7d", "Суммарная активность участников · 7 дней"],
+    ["activity_windows_24h", "Суммарная активность участников · 24 часа"],
     ["active_lots", "Активные лоты аукциона"],
     ["mine_cells", "Участие в шахте · ячейки"],
     ["chat_messages", "Сообщения в чате"],
@@ -1319,15 +1326,16 @@ function renderGuildRanking(ranking) {
           <thead><tr>
             <th scope="col">Гильдия</th><th scope="col">Уровень</th><th scope="col">Опыт</th>
             <th scope="col">Участники</th><th scope="col">Фолловеры Σ</th>
-            <th scope="col">Интервалы активности Σ</th><th scope="col">Активные лоты</th>
+            <th scope="col">Активность Σ · 7 дней</th><th scope="col">Активность Σ · 24 ч</th>
+            <th scope="col">Активные лоты</th>
             <th scope="col">Ячейки шахты</th><th scope="col">Сообщения</th><th scope="col">Сумма уровней персонажей Σ</th>
           </tr></thead>
           <tbody data-guild-ranking-rows>
-            ${rows.length ? rows.slice(0, 15).map(guildRankingRow).join("") : '<tr><td colspan="10">Пока нет гильдий. Данные появятся после первого успешного опроса каталога.</td></tr>'}
+            ${rows.length ? rows.slice(0, 15).map(guildRankingRow).join("") : '<tr><td colspan="11">Пока нет гильдий. Данные появятся после первого успешного опроса каталога.</td></tr>'}
           </tbody>
         </table>
       </div>
-      <p class="guild-ranking-note">В таблице показываются первые 15 гильдий после применения поиска и сортировки. Число участников берётся из публичной карточки; при отсутствии значения используется известный активный состав. Фолловеры суммируются только по полному составу, если проверены все каналы.</p>
+      <p class="guild-ranking-note">В таблице показываются первые 15 гильдий после применения поиска и сортировки. Активность — сумма уникальных 30-минутных интервалов участников за скользящие 7 дней и 24 часа. Число участников берётся из публичной карточки; при отсутствии значения используется известный активный состав. Фолловеры суммируются только по полному составу, если проверены все каналы.</p>
       <p class="guild-ranking-note" data-guild-ranking-sources>${sourceNote} Значение «—» означает, что источник или данные недоступны; ноль означает подтверждённое отсутствие записей.</p>
       <dialog class="guild-detail-dialog" data-guild-dialog aria-labelledby="guild-detail-title">
         <div class="guild-detail-dialog-head">
@@ -1370,7 +1378,7 @@ function bindGuildRanking(root, ranking) {
     const visible = sorted.slice(0, 15);
     tbody.innerHTML = visible.length
       ? visible.map(guildRankingRow).join("")
-      : '<tr><td colspan="10">По вашему запросу гильдии не найдены.</td></tr>';
+      : '<tr><td colspan="11">По вашему запросу гильдии не найдены.</td></tr>';
     orderButton.textContent = descending ? "↓ По убыванию" : "↑ По возрастанию";
     orderButton.setAttribute("aria-label",
       descending ? "Сортировка по убыванию" : "Сортировка по возрастанию");
