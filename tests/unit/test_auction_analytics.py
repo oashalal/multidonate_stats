@@ -91,6 +91,13 @@ class AuctionAnalyticsTests(unittest.TestCase):
     def test_only_first_appearance_of_a_lot_records_auction_activity(self):
         async def scenario(auction):
             core = auction.ctx.core_db
+            self.assertEqual(
+                auction.player_logins({"lots": [lot("stable", "sword", 100)]}),
+                set(),
+            )
+            await auction.save_snapshot(
+                "/api/auction", {"lots": [lot("stable", "sword", 100)]}
+            )
             await auction._ingest_auction({"lots": [lot("stable", "sword", 100)]})
             await auction._ingest_auction({"lots": [lot("stable", "sword", 100)]})
             # Updating the price of an existing lot is not a new listing.
