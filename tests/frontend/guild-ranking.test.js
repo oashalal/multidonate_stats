@@ -41,17 +41,20 @@ function rankingRows() {
   return [
     {
       guild_id: "1", name: "Alpha", tag: "ALP", guild_level: 8, guild_xp: 100,
-      member_count: 2, activity_windows: 12, active_lots: 1, mine_cells: 4,
+      member_count: 2, followers_total: 450, roster_complete: true,
+      activity_windows: 12, active_lots: 1, mine_cells: 4,
       chat_messages: 5, total_player_levels: 17, players_with_level: 2,
     },
     {
       guild_id: "2", name: "Beta", tag: null, guild_level: 5, guild_xp: 50,
-      member_count: 3, activity_windows: 8, active_lots: 10, mine_cells: 2,
+      member_count: 3, followers_total: null, roster_complete: true,
+      activity_windows: 8, active_lots: 10, mine_cells: 2,
       chat_messages: 9, total_player_levels: null, players_with_level: 0,
     },
     {
       guild_id: "3", name: "Gamma", tag: null, guild_level: 2, guild_xp: 5,
-      member_count: 1, activity_windows: 2, active_lots: 0, mine_cells: 0,
+      member_count: 1, followers_total: 120, roster_complete: true,
+      activity_windows: 2, active_lots: 0, mine_cells: 0,
       chat_messages: 0, total_player_levels: 4, players_with_level: 1,
     },
   ];
@@ -65,7 +68,10 @@ test("guild ranking appears above membership history and escapes names", () => {
     counts: {}, guilds: [], member_events: [], ranking: { items: rows, sources: {} },
   });
 
-  assert.ok(html.indexOf("Рейтинг гильдий") < html.indexOf("История состава"));
+  assert.ok(html.indexOf('data-guild-ranking') < html.indexOf("История состава"));
+  assert.ok(html.includes("Сумма фолловеров участников"));
+  assert.ok(html.includes('id="guild-ranking-search"'));
+  assert.ok(html.includes("Открыть карточку"));
   assert.ok(html.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
   assert.ok(!html.includes('<img src=x'));
   assert.ok(html.includes("Сумма уровней персонажей"));
@@ -79,6 +85,10 @@ test("guild ranking sort changes metric and direction while keeping nulls last",
     value: "guild_xp",
     addEventListener(name, handler) { listeners[`select:${name}`] = handler; },
   };
+  const search = {
+    value: "",
+    addEventListener(name, handler) { listeners[`search:${name}`] = handler; },
+  };
   const orderButton = {
     textContent: "",
     attrs: {},
@@ -91,6 +101,7 @@ test("guild ranking sort changes metric and direction while keeping nulls last",
     querySelector(selector) {
       return ({
         "#guild-ranking-sort": select,
+        "#guild-ranking-search": search,
         "[data-guild-ranking-order]": orderButton,
         "[data-guild-ranking-rows]": tbody,
         "[data-guild-ranking-count]": count,
@@ -119,5 +130,77 @@ test("guild ranking sort changes metric and direction while keeping nulls last",
   listeners["select:change"]();
   assert.ok(tbody.innerHTML.indexOf("Gamma") < tbody.innerHTML.indexOf("Alpha"));
   assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Beta"));
-  assert.equal(count.textContent, "3 гильдий");
+  assert.equal(count.textContent, "Показано 3 из 3 гильдий");
+
+  select.value = "followers_total";
+  listeners["select:change"]();
+  assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Gamma"));
+  assert.ok(tbody.innerHTML.indexOf("Gamma") < tbody.innerHTML.indexOf("Beta"));
+
+  select.value = "member_count";
+  listeners["select:change"]();
+  assert.ok(tbody.innerHTML.indexOf("Beta") < tbody.innerHTML.indexOf("Alpha"));
+});
+
+test("guild ranking filters by name and tag and shows only the first 15 sorted rows", () => {
+  const app = loadApp();
+  const listeners = {};
+  const select = {
+    value: "member_count",
+    addEventListener(name, handler) { listeners[`select:${name}`] = handler; },
+  };
+  const search = {
+    value: "",
+    addEventListener(name, handler) { listeners[`search:${name}`] = handler; },
+  };
+  const orderButton = {
+    textContent: "",
+    attrs: {},
+    addEventListener(name, handler) { listeners[`button:${name}`] = handler; },
+    setAttribute(name, value) { this.attrs[name] = value; },
+  };
+  const tbody = { innerHTML: "" };
+  const count = { textContent: "" };
+  const section = {
+    querySelector(selector) {
+      return ({
+        "#guild-ranking-sort": select,
+        "#guild-ranking-search": search,
+        "[data-guild-ranking-order]": orderButton,
+        "[data-guild-ranking-rows]": tbody,
+        "[data-guild-ranking-count]": count,
+      })[selector] || null;
+    },
+  };
+  const root = {
+    querySelector(selector) {
+      return selector === "[data-guild-ranking]" ? section : null;
+    },
+  };
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    guild_id: String(index + 1),
+    name: `Guild ${index + 1}`,
+    tag: index === 2 ? "TAG-3" : null,
+    member_count: index + 1,
+    followers_total: index * 100,
+    guild_level: 1,
+    guild_xp: index,
+  }));
+
+  app.bindGuildRanking(root, { items });
+  assert.equal(count.textContent, "Показано 15 из 20 гильдий");
+  assert.ok(tbody.innerHTML.includes("<strong>Guild 20</strong>"));
+  assert.ok(tbody.innerHTML.includes("<strong>Guild 6</strong>"));
+  assert.ok(!tbody.innerHTML.includes("<strong>Guild 5</strong>"));
+
+  search.value = "guild 1";
+  listeners["search:input"]();
+  assert.equal(count.textContent, "Показано 11 из 11 гильдий");
+  assert.ok(tbody.innerHTML.includes("<strong>Guild 19</strong>"));
+  assert.ok(!tbody.innerHTML.includes("<strong>Guild 20</strong>"));
+
+  search.value = "tag-3";
+  listeners["search:input"]();
+  assert.equal(count.textContent, "Показано 1 из 1 гильдий");
+  assert.ok(tbody.innerHTML.includes("<strong>Guild 3</strong>"));
 });
