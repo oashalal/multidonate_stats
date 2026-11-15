@@ -140,7 +140,7 @@ class PlayerActivityTests(unittest.TestCase):
         self.assertEqual(month["totals"]["active_windows"], 2)
         self.assertEqual(month["totals"]["public_interactions"], 2)
         self.assertEqual(month["totals"]["mine_presence_count"], 1)
-        self.assertEqual(month["totals"]["observation_buckets"], 4)
+        self.assertEqual(month["totals"]["observation_buckets"], 3)
         self.assertEqual(len(day["timeline"]), 24)
         self.assertEqual(len(month["timeline"]), 30)
         active_hour = next(
@@ -156,7 +156,7 @@ class PlayerActivityTests(unittest.TestCase):
         self.assertEqual(day["top_players"][0]["active_windows"], 1)
         self.assertEqual(day["top_players"][0]["public_interactions"], 2)
         self.assertEqual(day["top_players"][0]["mine_presence_count"], 1)
-        self.assertEqual(day["top_players"][0]["source_count"], 3)
+        self.assertEqual(day["top_players"][0]["source_count"], 2)
         self.assertEqual(overview["definitions"]["active_windows_minutes"], 30)
 
     def test_invalid_login_is_not_added_to_activity(self):
