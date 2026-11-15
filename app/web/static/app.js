@@ -1192,22 +1192,85 @@ async function loadActivity() {
   }
 }
 
-function guildRankingRow(row, index) {
+
+function guildRankingRow(row) {
   const levels = row.total_player_levels == null
     ? "—"
     : `${numberText(row.total_player_levels)}<small class="cell-sub">${numberText(row.players_with_level)} с известным уровнем</small>`;
+  const followers = row.followers_total == null
+    ? `—<small class="cell-sub">${row.roster_complete === false ? "состав неполный" : "нет полного набора данных"}</small>`
+    : numberText(row.followers_total);
   const tag = row.tag ? ` <span class="muted">[${escapeHtml(row.tag)}]</span>` : "";
+  const listed = row.is_listed === false ? `<small class="cell-sub">Не в текущем каталоге</small>` : "";
   return `<tr>
-    <td><strong>${escapeHtml(row.name || row.guild_id)}</strong>${tag}</td>
+    <td><button type="button" class="guild-detail-link" data-guild-detail-id="${escapeHtml(row.guild_id)}">
+      <strong>${escapeHtml(row.name || row.guild_id)}</strong>${tag}<small>Открыть карточку ↗</small>
+    </button>${listed}</td>
     <td>${numberText(row.guild_level)}</td>
     <td>${numberText(row.guild_xp)}</td>
     <td>${numberText(row.member_count)}</td>
+    <td>${followers}</td>
     <td>${numberText(row.activity_windows)}</td>
     <td>${numberText(row.active_lots)}</td>
     <td>${numberText(row.mine_cells)}</td>
     <td>${numberText(row.chat_messages)}</td>
     <td>${levels}</td>
   </tr>`;
+}
+
+function renderGuildDetail(data) {
+  const guild = data.guild || {};
+  const members = Array.isArray(data.members) ? data.members : [];
+  const roles = {
+    leader: "Глава", lead: "Заместитель", officer: "Офицер",
+    trusted: "Доверенный", novice: "Новичок", member: "Участник",
+  };
+  const rosterStatus = guild.roster_complete === true
+    ? "Состав подтверждён полным публичным снимком."
+    : guild.roster_complete === false
+      ? "Последний снимок состава неполный. Сумма фолловеров не рассчитывается."
+      : "Полнота состава пока не подтверждена.";
+  const followerNote = data.followers_total == null
+    ? (data.sources?.twitch
+      ? "Сумма неизвестна: проверка Twitch ещё не завершена для всех участников."
+      : "Сумма недоступна: модуль Twitch выключен или не подключён.")
+    : "Сумма рассчитана по полному составу и подтверждённым счётчикам Twitch.";
+  const memberRows = table([
+    {
+      label: "Участник",
+      render: member => `<button type="button" class="text-link" data-player="${escapeHtml(member.login)}">${escapeHtml(member.display_name || member.login)}</button><small class="cell-sub">@${escapeHtml(member.login)}</small>`,
+    },
+    { label: "Роль", render: member => escapeHtml(roles[member.role] || member.role || "—") },
+    { label: "Фолловеры Twitch", render: member => numberText(member.followers) },
+    { label: "Вступил", render: member => dateText(member.joined_at_ms) },
+    { label: "Последнее наблюдение", render: member => dateText(member.last_observed_at) },
+  ], members, "В сохранённом публичном составе пока нет участников.");
+  const description = guild.description
+    ? `<p class="guild-detail-description">${escapeHtml(guild.description)}</p>`
+    : "";
+  const visibility = guild.is_open == null ? "Неизвестно" : (guild.is_open ? "Открыта для вступления" : "По заявке");
+  return `
+    <div class="guild-detail-overview">
+      <div class="mini-metrics">
+        ${metric("Уровень", numberText(guild.level))}
+        ${metric("Опыт гильдии", numberText(guild.xp))}
+        ${metric("Участников по карточке", numberText(guild.member_count))}
+        ${metric("Известно в снимке", numberText(data.known_member_count))}
+        ${metric("Сумма фолловеров", numberText(data.followers_total))}
+      </div>
+      <div class="guild-detail-meta">
+        <span>${escapeHtml(visibility)}</span>
+        <span>${escapeHtml(guild.is_listed ? "Есть в текущем каталоге" : "Не найдена в последнем каталоге")}</span>
+        <span>Обновлена: ${escapeHtml(dateText(guild.last_detail_at || guild.last_seen_at))}</span>
+      </div>
+      ${description}
+      <p class="guild-ranking-note">${escapeHtml(rosterStatus)} ${escapeHtml(followerNote)}</p>
+      <div class="panel-head guild-detail-members-head">
+        <div><h3>Участники</h3><p>Сохранённые публичные данные последнего опроса состава</p></div>
+        <span class="count-chip">${numberText(members.length)}</span>
+      </div>
+      ${memberRows}
+    </div>`;
 }
 
 function renderGuildRanking(ranking) {
@@ -1217,12 +1280,15 @@ function renderGuildRanking(ranking) {
   if (!sources.auction) unavailable.push("аукцион");
   if (!sources.mine) unavailable.push("шахта и уровни персонажей");
   if (!sources.chat) unavailable.push("чат");
+  if (!sources.twitch) unavailable.push("Twitch");
   const sourceNote = unavailable.length
     ? `Нет данных: ${escapeHtml(unavailable.join(", "))} (соответствующие модули выключены или недоступны).`
     : "Все источники доступны.";
   const options = [
     ["guild_xp", "Опыт гильдии"],
     ["guild_level", "Уровень гильдии"],
+    ["member_count", "Количество участников"],
+    ["followers_total", "Сумма фолловеров участников"],
     ["activity_windows", "Суммарная активность участников"],
     ["active_lots", "Активные лоты аукциона"],
     ["mine_cells", "Участие в шахте · ячейки"],
@@ -1232,33 +1298,43 @@ function renderGuildRanking(ranking) {
   return `
     <section class="panel content-panel guild-ranking-panel" data-guild-ranking>
       <div class="panel-head">
-        <div><h2>Рейтинг гильдий</h2><p>Сводные показатели участников последнего известного состава</p></div>
+        <div><h2>Гильдии</h2><p>Каталог и рейтинг в одной таблице · поиск, сортировка и карточки гильдий</p></div>
         <span class="count-chip">${numberText(rows.length)}</span>
       </div>
       <div class="guild-ranking-controls">
+        <label class="guild-ranking-search-label" for="guild-ranking-search">Поиск гильдии
+          <input id="guild-ranking-search" type="search" maxlength="120" placeholder="Название или тег гильдии" autocomplete="off">
+        </label>
         <label for="guild-ranking-sort">Сортировать по
           <select id="guild-ranking-sort">
             ${options.map(([value, label]) => `<option value="${value}">${label}</option>`).join("")}
           </select>
         </label>
         <button type="button" class="guild-ranking-order" data-guild-ranking-order aria-label="Сортировка по убыванию">↓ По убыванию</button>
-        <span class="guild-ranking-count" data-guild-ranking-count aria-live="polite">${numberText(rows.length)} гильдий</span>
+        <span class="guild-ranking-count" data-guild-ranking-count aria-live="polite">${numberText(Math.min(15, rows.length))} из ${numberText(rows.length)} гильдий</span>
       </div>
       <div class="table-wrap">
         <table class="data-table guild-ranking-table">
           <thead><tr>
             <th scope="col">Гильдия</th><th scope="col">Уровень</th><th scope="col">Опыт</th>
-            <th scope="col">Состав</th><th scope="col">Интервалы активности Σ</th>
-            <th scope="col">Активные лоты</th><th scope="col">Ячейки шахты</th>
-            <th scope="col">Сообщения</th><th scope="col">Уровни игроков Σ</th>
+            <th scope="col">Участники</th><th scope="col">Фолловеры Σ</th>
+            <th scope="col">Интервалы активности Σ</th><th scope="col">Активные лоты</th>
+            <th scope="col">Ячейки шахты</th><th scope="col">Сообщения</th><th scope="col">Уровни игроков Σ</th>
           </tr></thead>
           <tbody data-guild-ranking-rows>
-            ${rows.length ? rows.map(guildRankingRow).join("") : '<tr><td colspan="9">Пока нет данных для рейтинга. Составы появятся после опроса карточек гильдий.</td></tr>'}
+            ${rows.length ? rows.slice(0, 15).map(guildRankingRow).join("") : '<tr><td colspan="10">Пока нет гильдий. Данные появятся после первого успешного опроса каталога.</td></tr>'}
           </tbody>
         </table>
       </div>
-      <p class="guild-ranking-note">Активность — уникальные получасовые интервалы по общей базе. Ячейки шахты — разные ячейки, где участник отмечен в данных добычи. Сообщения считаются по сохранённой истории чата. Сумма уровней включает только участников с известным публичным уровнем.</p>
-      <p class="guild-ranking-note" data-guild-ranking-sources>${sourceNote} Значение «—» означает, что показатель сейчас недоступен; ноль означает отсутствие найденных записей.</p>
+      <p class="guild-ranking-note">В таблице показываются первые 15 гильдий после применения поиска и сортировки. Число участников берётся из публичной карточки; при отсутствии значения используется известный активный состав. Фолловеры суммируются только по полному составу, если проверены все каналы.</p>
+      <p class="guild-ranking-note" data-guild-ranking-sources>${sourceNote} Значение «—» означает, что источник или данные недоступны; ноль означает подтверждённое отсутствие записей.</p>
+      <dialog class="guild-detail-dialog" data-guild-dialog aria-labelledby="guild-detail-title">
+        <div class="guild-detail-dialog-head">
+          <div><span class="eyebrow">ПУБЛИЧНАЯ КАРТОЧКА</span><h2 id="guild-detail-title" data-guild-detail-title>Карточка гильдии</h2></div>
+          <button type="button" class="guild-detail-close" data-guild-dialog-close aria-label="Закрыть карточку">×</button>
+        </div>
+        <div class="guild-detail-dialog-content" data-guild-detail-content>${empty("Выберите гильдию в таблице.")}</div>
+      </dialog>
     </section>`;
 }
 
@@ -1267,6 +1343,7 @@ function bindGuildRanking(root, ranking) {
   if (!section) return;
   const rows = Array.isArray(ranking?.items) ? ranking.items : [];
   const select = section.querySelector("#guild-ranking-sort");
+  const search = section.querySelector("#guild-ranking-search");
   const orderButton = section.querySelector("[data-guild-ranking-order]");
   const tbody = section.querySelector("[data-guild-ranking-rows]");
   const count = section.querySelector("[data-guild-ranking-count]");
@@ -1274,9 +1351,11 @@ function bindGuildRanking(root, ranking) {
   let descending = true;
 
   const render = () => {
-    const key = select.value;
-    const sorted = [...rows].sort((left, right) => {
-      const a = left[key], b = right[key];
+    const query = String(search?.value || "").trim().toLocaleLowerCase("ru-RU");
+    const filtered = rows.filter(row => `${row.name || ""} ${row.tag || ""}`
+      .toLocaleLowerCase("ru-RU").includes(query));
+    const sorted = filtered.sort((left, right) => {
+      const a = left[select.value], b = right[select.value];
       const aMissing = a === null || a === undefined || !Number.isFinite(Number(a));
       const bMissing = b === null || b === undefined || !Number.isFinite(Number(b));
       if (aMissing !== bMissing) return aMissing ? 1 : -1;
@@ -1287,39 +1366,74 @@ function bindGuildRanking(root, ranking) {
         String(right.name || right.guild_id), "ru",
       );
     });
-    tbody.innerHTML = sorted.length
-      ? sorted.map(guildRankingRow).join("")
-      : '<tr><td colspan="9">Пока нет данных для рейтинга. Составы появятся после опроса карточек гильдий.</td></tr>';
+    const visible = sorted.slice(0, 15);
+    tbody.innerHTML = visible.length
+      ? visible.map(guildRankingRow).join("")
+      : '<tr><td colspan="10">По вашему запросу гильдии не найдены.</td></tr>';
     orderButton.textContent = descending ? "↓ По убыванию" : "↑ По возрастанию";
-    orderButton.setAttribute(
-      "aria-label",
-      descending ? "Сортировка по убыванию" : "Сортировка по возрастанию",
-    );
-    if (count) count.textContent = `${numberText(sorted.length)} гильдий`;
+    orderButton.setAttribute("aria-label",
+      descending ? "Сортировка по убыванию" : "Сортировка по возрастанию");
+    if (count) count.textContent = `Показано ${numberText(visible.length)} из ${numberText(sorted.length)} гильдий`;
   };
 
   select.addEventListener("change", render);
+  search?.addEventListener("input", render);
   orderButton.addEventListener("click", () => {
     descending = !descending;
     render();
+  });
+
+  const dialog = section.querySelector("[data-guild-dialog]");
+  const dialogTitle = section.querySelector("[data-guild-detail-title]");
+  const dialogContent = section.querySelector("[data-guild-detail-content]");
+  let detailSequence = 0;
+  const closeDialog = () => {
+    if (typeof dialog?.close === "function" && dialog.open) dialog.close();
+    else dialog?.removeAttribute("open");
+  };
+  const openGuild = async guildId => {
+    if (!dialog || !dialogContent || !dialogTitle) return;
+    const sequence = ++detailSequence;
+    dialogTitle.textContent = "Загрузка карточки гильдии…";
+    dialogContent.innerHTML = empty("Загружаем карточку и состав…");
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    try {
+      const data = await api(`/api/modules/guilds/${encodeURIComponent(guildId)}`);
+      if (sequence !== detailSequence) return;
+      dialogTitle.textContent = data.guild?.name || `Гильдия ${guildId}`;
+      dialogContent.innerHTML = renderGuildDetail(data);
+      dialogContent.querySelectorAll("[data-player]").forEach(button => {
+        button.addEventListener("click", () => {
+          const login = button.dataset.player;
+          closeDialog();
+          showPage("players");
+          loadPlayers().then(() => openPlayer(login));
+        });
+      });
+    } catch {
+      if (sequence !== detailSequence) return;
+      dialogTitle.textContent = "Карточка гильдии";
+      dialogContent.innerHTML = empty("Не удалось загрузить карточку", "Попробуйте открыть её ещё раз.");
+    }
+  };
+
+  tbody.addEventListener?.("click", event => {
+    const button = event.target.closest?.("[data-guild-detail-id]");
+    if (button) openGuild(button.dataset.guildDetailId);
+  });
+  section.querySelector("[data-guild-dialog-close]")?.addEventListener("click", closeDialog);
+  dialog?.addEventListener("click", event => {
+    if (event.target === dialog) closeDialog();
   });
   render();
 }
 
 function renderGuilds(data) {
   const counts = data.counts || {};
-  const guilds = Array.isArray(data.guilds) ? data.guilds : [];
+  const guilds = Array.isArray(data.ranking?.items) ? data.ranking.items : [];
   const events = Array.isArray(data.member_events) ? data.member_events : [];
   const board = data.war_board;
-  const guildRows = table([
-    { label: "Гильдия", render: r => `<strong>${escapeHtml(r.name)}</strong>${r.tag ? ` <span class="muted">[${escapeHtml(r.tag)}]</span>` : ""}` },
-    { label: "Уровень", render: r => numberText(r.level) },
-    { label: "Участники", render: r => `${numberText(r.member_count)} / ${numberText(r.member_limit)}` },
-    { label: "Опыт", render: r => numberText(r.xp) },
-    { label: "Вступление", render: r => r.is_open == null ? "—" : (r.is_open ? "Открытая" : "По заявке") },
-    { label: "Снимок состава", render: r => r.roster_complete == null ? "Нет данных" : (r.roster_complete ? "Полный" : "Неполный") },
-    { label: "Обновлена", render: r => shortDate(r.last_detail_at || r.last_seen_at) },
-  ], guilds, "Каталог гильдий пока пуст. Данные появятся после первого успешного опроса.");
   const contractRows = board?.contracts || [];
   const contracts = table([
     { label: "Контракт", render: r => `<strong>${escapeHtml(r.title || r.kind)}</strong>${r.name ? `<br><span class="muted">${escapeHtml(r.name)}</span>` : ""}` },
@@ -1354,26 +1468,12 @@ function renderGuilds(data) {
       ${metric("Время в гильдии", board.rules?.joinHours == null ? "—" : `${numberText(board.rules.joinHours)} ч`)}
     </div>` : empty("Доска контрактов пока не получена.");
   return `
-    <section class="panel content-panel">
-      <div class="mini-metrics">
-        ${metric("Гильдий", numberText(counts.guilds ?? 0))}
-        ${metric("В каталоге", numberText(counts.listed_guilds ?? 0))}
-        ${metric("Активных членств", numberText(counts.active_memberships ?? 0))}
-        ${metric("Известных участников", numberText(counts.known_members ?? 0))}
-        ${metric("Изменений состава", numberText(counts.member_events ?? 0))}
-        ${metric("Контрактов", numberText(counts.contracts ?? 0))}
-      </div>
-    </section>
-    <section class="panel content-panel">
-      <div class="panel-head"><div><h2>Каталог гильдий</h2><p>Публичные карточки и последние наблюдения составов</p></div><span class="count-chip">${numberText(guilds.length)}</span></div>
-      ${guildRows}
-    </section>
+    ${renderGuildRanking(data.ranking)}
     <section class="panel content-panel">
       <div class="panel-head"><div><h2>Доска контрактов</h2><p>Общие условия заданий наёмников</p></div></div>
       ${boardHead}
       ${contracts}
     </section>
-    ${renderGuildRanking(data.ranking)}
     <section class="panel content-panel">
       <div class="panel-head"><div><h2>История состава</h2><p>События выводятся из последовательных полных снимков</p></div></div>
       ${memberEvents}
