@@ -1468,6 +1468,16 @@ function renderGuilds(data) {
       ${metric("Время в гильдии", board.rules?.joinHours == null ? "—" : `${numberText(board.rules.joinHours)} ч`)}
     </div>` : empty("Доска контрактов пока не получена.");
   return `
+    <section class="panel content-panel">
+      <div class="mini-metrics">
+        ${metric("Гильдий", numberText(counts.guilds ?? 0))}
+        ${metric("В каталоге", numberText(counts.listed_guilds ?? 0))}
+        ${metric("Активных членств", numberText(counts.active_memberships ?? 0))}
+        ${metric("Известных участников", numberText(counts.known_members ?? 0))}
+        ${metric("Изменений состава", numberText(counts.member_events ?? 0))}
+        ${metric("Контрактов", numberText(counts.contracts ?? 0))}
+      </div>
+    </section>
     ${renderGuildRanking(data.ranking)}
     <section class="panel content-panel">
       <div class="panel-head"><div><h2>Доска контрактов</h2><p>Общие условия заданий наёмников</p></div></div>
