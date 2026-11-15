@@ -88,6 +88,36 @@ class TwitchClientTests(unittest.IsolatedAsyncioTestCase):
         # The secret is only ever sent to the token endpoint.
         self.assertTrue(all(SECRET not in str(r.url) and SECRET not in r.content.decode() for r in recorder.helix_requests()))
 
+    async def test_static_app_token_is_used_without_secret_and_never_refreshed(self):
+        recorder = Recorder(helix=lambda request: httpx.Response(401, json={"message": f"bad {TOKEN}"}))
+        settings = make_settings(twitch_client_secret="", twitch_app_token="  oauth:manual-token  ")
+        self.assertTrue(settings.twitch_configured)
+        self.assertNotIn("manual-token", repr(settings))
+        client = TwitchApiClient(settings, transport=httpx.MockTransport(recorder))
+        try:
+            with self.assertRaises(TwitchApiError) as caught:
+                await client.get_json("/users", [("login", "alice")])
+        finally:
+            await client.close()
+        self.assertEqual(recorder.token_requests(), [])
+        self.assertEqual(len(recorder.helix_requests()), 1)
+        self.assertEqual(recorder.helix_requests()[0].headers["authorization"], "Bearer manual-token")
+        self.assertEqual(caught.exception.status_code, 401)
+        self.assertIn("TWITCH_APP_TOKEN", str(caught.exception))
+        self.assertNotIn("manual-token", str(caught.exception))
+
+    async def test_secret_takes_priority_over_static_token(self):
+        recorder = Recorder()
+        client = TwitchApiClient(
+            make_settings(twitch_app_token="manual-token"), transport=httpx.MockTransport(recorder),
+        )
+        try:
+            await client.get_json("/users", [("login", "alice")])
+        finally:
+            await client.close()
+        self.assertEqual(len(recorder.token_requests()), 1)
+        self.assertEqual(recorder.helix_requests()[0].headers["authorization"], f"Bearer {TOKEN}-1")
+
     async def test_only_confirmed_read_endpoints_are_allowed(self):
         recorder = Recorder()
         client = self.client(recorder)

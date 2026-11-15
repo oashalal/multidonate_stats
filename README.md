@@ -139,6 +139,7 @@ Read-only сборщик и веб-интерфейс общей статист�
 | CHAT_WORD_INDEX_INTERVAL_SECONDS | 900 — обновление частотности слов раз в 15 минут (допустимо 60–604800) |
 | CHAT_DB_MAX_BYTES | 134217728 (128 MiB, с WAL/SHM; oldest-first очистка) |
 | TWITCH_CLIENT_ID / TWITCH_CLIENT_SECRET | Ключи приложения Twitch (client credentials); пусто — модуль twitch неактивен. Секрет не коммитить |
+| TWITCH_APP_TOKEN | Временная замена секрету: готовый app-токен под тем же Client ID; без автообновления, секрет приоритетнее |
 | TWITCH_INTERVAL_SECONDS | 300 — обновление списка эфиров; допустимо 60–86400 |
 | TWITCH_FOLLOWERS_BATCH_SIZE | 40 каналов за цикл; допустимо 1–200 |
 | TWITCH_FOLLOWERS_TTL_SECONDS | 21600 — срок актуальности числа фолловеров; допустимо 300–604800 |

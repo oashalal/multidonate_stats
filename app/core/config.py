@@ -44,6 +44,15 @@ def _path(value: str) -> Path:
     return p if p.is_absolute() else (ROOT_DIR / p).resolve()
 
 
+def clean_token(value: str) -> str:
+    """Strip spaces and the optional ``oauth:``/``Bearer`` prefix that token tools often add."""
+    text = value.strip()
+    for prefix in ("oauth:", "Bearer "):
+        if text.lower().startswith(prefix.lower()):
+            text = text[len(prefix):].strip()
+    return text
+
+
 @dataclass(frozen=True)
 class Settings:
     game_origin: str = os.getenv("GAME_ORIGIN", "https://play.multidonate.ru").rstrip("/")
@@ -71,6 +80,9 @@ class Settings:
     # на dev.twitch.tv; без неё модуль twitch остаётся неактивным и ничего не запрашивает.
     twitch_client_id: str = field(default_factory=lambda: os.getenv("TWITCH_CLIENT_ID", "").strip(), repr=False)
     twitch_client_secret: str = field(default_factory=lambda: os.getenv("TWITCH_CLIENT_SECRET", "").strip(), repr=False)
+    # Временная замена секрету: готовый app-токен (например, из стороннего генератора), выданный
+    # под тем же Client ID. Не обновляется автоматически; используется, только если секрет пуст.
+    twitch_app_token: str = field(default_factory=lambda: clean_token(os.getenv("TWITCH_APP_TOKEN", "")), repr=False)
     twitch_interval_seconds: int = _env_int("TWITCH_INTERVAL_SECONDS", 300)
     twitch_followers_batch_size: int = _env_int("TWITCH_FOLLOWERS_BATCH_SIZE", 40)
     twitch_followers_ttl_seconds: int = _env_int("TWITCH_FOLLOWERS_TTL_SECONDS", 21600)
@@ -125,7 +137,7 @@ class Settings:
 
     @property
     def twitch_configured(self) -> bool:
-        return bool(self.twitch_client_id and self.twitch_client_secret)
+        return bool(self.twitch_client_id and (self.twitch_client_secret or self.twitch_app_token))
 
     @property
     def core_db_path(self) -> Path:

@@ -57,6 +57,10 @@ class DebugSettingsTests(unittest.TestCase):
         self.assertNotIn("public-id", repr(config))
         self.assertFalse(Settings(**base, twitch_client_id="id", twitch_client_secret="").twitch_configured)
         self.assertFalse(Settings(**base, twitch_client_id="", twitch_client_secret="s").twitch_configured)
+        self.assertTrue(Settings(**base, twitch_client_id="id", twitch_app_token="t").twitch_configured)
+        self.assertFalse(Settings(**base, twitch_client_id="", twitch_app_token="t").twitch_configured)
+        from app.core.config import clean_token
+        self.assertEqual([clean_token(v) for v in ("Bearer abc", " oauth:abc ", "abc", "")], ["abc", "abc", "abc", ""])
 
     def test_twitch_is_in_the_default_module_list(self):
         import os
