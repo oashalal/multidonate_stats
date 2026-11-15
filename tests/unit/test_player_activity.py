@@ -121,6 +121,10 @@ class PlayerActivityTests(unittest.TestCase):
         asyncio.run(self.core.upsert_player(
             "bob", "mine", "Bob", "2026-11-10T10:00:00+00:00"
         ))
+        # A player seen only as an existing auction seller must not appear active.
+        asyncio.run(self.core.upsert_player(
+            "carol", "auction", "Carol", "2026-11-12T12:16:00+00:00"
+        ))
 
         overview = asyncio.run(self.core.get_activity_overview(
             limit=10, timezone_name="UTC", now=now
@@ -153,6 +157,7 @@ class PlayerActivityTests(unittest.TestCase):
         )
         self.assertEqual(active_day["active_players"], 1)
         self.assertEqual(day["top_players"][0]["login"], "alice")
+        self.assertNotIn("carol", {row["login"] for row in month["top_players"]})
         self.assertEqual(day["top_players"][0]["active_windows"], 1)
         self.assertEqual(day["top_players"][0]["public_interactions"], 2)
         self.assertEqual(day["top_players"][0]["mine_presence_count"], 1)
