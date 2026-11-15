@@ -88,7 +88,33 @@ class AuctionAnalyticsTests(unittest.TestCase):
         self.assertEqual(seen_count, 2)
         self.assertEqual(sample_count, 1)
 
-    def test_returning_to_a_previous_market_state_creates_a_new_point(self):
+    def test_only_first_appearance_of_a_lot_records_auction_activity(self):
+        async def scenario(auction):
+            core = auction.ctx.core_db
+            await auction._ingest_auction({"lots": [lot("stable", "sword", 100)]})
+            await auction._ingest_auction({"lots": [lot("stable", "sword", 100)]})
+            # Updating the price of an existing lot is not a new listing.
+            await auction._ingest_auction({"lots": [lot("stable", "sword", 125)]})
+            # A genuinely new lot ID records one event for its seller.
+            await auction._ingest_auction({
+                "lots": [
+                    lot("stable", "sword", 125),
+                    lot("new", "shield", 250, seller="bob"),
+                ],
+            })
+            rows = core.db.execute(
+                "SELECT login,kind,seen_count FROM player_activity "
+                "WHERE source='auction' ORDER BY login"
+            ).fetchall()
+            return [(row["login"], row["kind"], row["seen_count"]) for row in rows]
+
+        rows = run_with_module(scenario)
+        self.assertEqual(rows, [
+            ("alice", "interaction", 1),
+            ("bob", "interaction", 1),
+        ])
+
+    def test_returning_to_a_previous_market_state_creates_a_new_point(selfself):
         async def scenario(auction):
             state_a = {"lots": [lot("a", "sword", 100)]}
             state_b = {"lots": [lot("b", "sword", 200)]}
