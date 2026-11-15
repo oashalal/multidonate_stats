@@ -93,6 +93,18 @@ DEBUG_COOKIE_SECURE=false
 
 **Безопасность:** текущая базовая установка слушает обычный HTTP. До ввода пароля через публичную сеть ограничьте доступ к порту firewall-ом или сначала настройте HTTPS reverse proxy. После HTTPS установите `DEBUG_COOKIE_SECURE=true`; на plain HTTP это значение должно оставаться `false`, иначе браузер не отправит cookie.
 
+## Подключение Twitch
+
+Модуль `twitch` (фолловеры в профиле игрока, вкладка с топом стримеров) работает только при заданных ключах приложения Twitch. Зарегистрируйте приложение в [консоли разработчика Twitch](https://dev.twitch.tv/console), затем на сервере:
+
+```bash
+cd /opt/multidonate-stats
+sudo nano .env
+sudo chmod 600 .env
+```
+
+Добавьте `TWITCH_CLIENT_ID` и `TWITCH_CLIENT_SECRET`, а если в `.env` задан собственный `ENABLED_MODULES`, добавьте в него `twitch`. Остальные параметры (`TWITCH_INTERVAL_SECONDS`, `TWITCH_FOLLOWERS_BATCH_SIZE`, `TWITCH_FOLLOWERS_TTL_SECONDS`, `TWITCH_REQUEST_GAP_SECONDS`) необязательны. После `sudo systemctl restart multidonate-stats` проверьте `journalctl -u multidonate-stats -n 100 --no-pager`: ошибка `HTTP 401`/`403` означает неверные ключи. Секрет не попадает в логи и в Git; первый полный проход по никам занимает несколько циклов, так как за цикл проверяется ограниченное число каналов.
+
 ## Поведение updater
 - Fetch только ветки `prod`; если SHA не изменился — ничего не делает.
 - Использует блокировку `flock`, чтобы обновления не пересекались.

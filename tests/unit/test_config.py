@@ -36,6 +36,35 @@ class DebugSettingsTests(unittest.TestCase):
         self.assertEqual(config.chat_db_max_bytes, 2 * 1024 * 1024)
         self.assertEqual(config.chat_word_index_interval_seconds, 600)
 
+    def test_twitch_settings_are_validated_and_secret_is_hidden(self):
+        base = dict(game_lsid="x", game_channel="c")
+        for field, bad in (
+            ("twitch_interval_seconds", 59), ("twitch_interval_seconds", 86401),
+            ("twitch_followers_batch_size", 0), ("twitch_followers_batch_size", 201),
+            ("twitch_followers_ttl_seconds", 299), ("twitch_followers_ttl_seconds", 604801),
+            ("twitch_request_gap_seconds", 0.05),
+        ):
+            with self.subTest(field=field, value=bad):
+                with self.assertRaises(ValueError):
+                    Settings(**base, **{field: bad})
+        config = Settings(
+            **base, twitch_client_id="public-id", twitch_client_secret="very-secret",
+            twitch_interval_seconds=120, twitch_followers_batch_size=10,
+            twitch_followers_ttl_seconds=600, twitch_request_gap_seconds=0.2,
+        )
+        self.assertTrue(config.twitch_configured)
+        self.assertNotIn("very-secret", repr(config))
+        self.assertNotIn("public-id", repr(config))
+        self.assertFalse(Settings(**base, twitch_client_id="id", twitch_client_secret="").twitch_configured)
+        self.assertFalse(Settings(**base, twitch_client_id="", twitch_client_secret="s").twitch_configured)
+
+    def test_twitch_is_in_the_default_module_list(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ):
+            os.environ.pop("ENABLED_MODULES", None)
+            self.assertIn("twitch", Settings(game_lsid="x", game_channel="c").enabled_modules)
+
     def test_boolean_environment_parser_accepts_explicit_values(self):
         self.assertTrue(_env_bool_from_value("yes"))
         self.assertFalse(_env_bool_from_value("off"))
