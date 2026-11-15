@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.core.database import CoreDatabase
@@ -18,6 +18,42 @@ class PlayerActivityTests(unittest.TestCase):
     def tearDown(self):
         asyncio.run(self.core.close())
         self.temp.cleanup()
+
+    def test_rolling_activity_windows_preserve_history_and_ignore_passive_auction_sightings(self):
+        now = datetime.now(timezone.utc)
+        asyncio.run(self.core.add_players(
+            {"alice": "Alice", "bob": "Bob"}, "auction"
+        ))
+        asyncio.run(self.core.record_player_activity([
+            ("alice", (now - timedelta(days=3)).isoformat(timespec="milliseconds")),
+            ("alice", (now - timedelta(minutes=5)).isoformat(timespec="milliseconds")),
+        ], "chat", kind="interaction"))
+        # A new listing is an interaction. It shares the latest half-hour with chat.
+        asyncio.run(self.core.record_player_activity([
+            ("alice", (now - timedelta(minutes=2)).isoformat(timespec="milliseconds")),
+        ], "auction", kind="interaction"))
+
+        weekly = self.core.get_activity_windows_for_logins(
+            ["alice", "bob"],
+            since=now - timedelta(days=7),
+            until=now,
+        )
+        daily = self.core.get_activity_windows_for_logins(
+            ["alice", "bob"],
+            since=now - timedelta(hours=24),
+            until=now,
+        )
+
+        self.assertEqual(weekly.get("alice"), 2)
+        self.assertEqual(daily.get("alice"), 1)
+        self.assertEqual(weekly.get("bob", 0), 0)
+        self.assertEqual(daily.get("bob", 0), 0)
+        # Existing passive observations are retained; only their contribution is excluded.
+        retained = self.core.db.execute(
+            "SELECT COUNT(*) FROM player_activity "
+            "WHERE source='auction' AND kind='observation'"
+        ).fetchone()[0]
+        self.assertEqual(retained, 2)
 
     def test_module_discoveries_are_recorded_and_merged_by_player(self):
         asyncio.run(self.core.add_players({"Alice": "Алиса"}, "auction"))
@@ -97,8 +133,8 @@ class PlayerActivityTests(unittest.TestCase):
             "active_windows": 1,
             "public_interactions": 2,
             "mine_presence_count": 1,
-            "observation_buckets": 3,
-            "source_count": 3,
+            "observation_buckets": 2,
+            "source_count": 2,
         })
         self.assertEqual(month["totals"]["active_players"], 2)
         self.assertEqual(month["totals"]["active_windows"], 2)
