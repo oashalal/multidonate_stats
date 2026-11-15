@@ -167,15 +167,28 @@ def guild_detail(request: Request, guild_id: str):
     members = profile["members"]
     logins = {str(member["login"]).casefold() for member in members}
     twitch_metrics = _guild_source_metrics(request, "twitch", logins)
+    activity_windows = request.app.state.core_db.get_activity_windows_for_logins(logins)
     for member in members:
+        login = str(member["login"]).casefold()
         member["followers"] = (
-            twitch_metrics.get(str(member["login"]).casefold(), {}).get("followers")
+            twitch_metrics.get(login, {}).get("followers")
             if twitch_metrics is not None else None
         )
+        member["activity_windows"] = int(activity_windows.get(login, 0))
+
+    # The card uses the same unique 30-minute activity windows as the public
+    # player activity ranking. Sort most active members first; role and login
+    # provide deterministic ordering when activity is equal.
+    role_order = {"leader": 0, "lead": 1, "officer": 2}
+    members.sort(key=lambda member: (
+        -int(member.get("activity_windows") or 0),
+        role_order.get(str(member.get("role") or ""), 3),
+        str(member.get("login") or "").casefold(),
+    ))
     profile["followers_total"] = _guild_followers_total(
         twitch_metrics, list(logins), profile["guild"]["roster_complete"]
     )
-    profile["sources"] = {"twitch": twitch_metrics is not None}
+    profile["sources"] = {"twitch": twitch_metrics is not None, "activity": True}
     return profile
 
 

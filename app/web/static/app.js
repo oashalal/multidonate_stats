@@ -1240,6 +1240,7 @@ function renderGuildDetail(data) {
       label: "Участник",
       render: member => `<button type="button" class="text-link" data-player="${escapeHtml(member.login)}">${escapeHtml(member.display_name || member.login)}</button><small class="cell-sub">@${escapeHtml(member.login)}</small>`,
     },
+    { label: "Активность", render: member => `${numberText(member.activity_windows)}<small class="cell-sub">30-мин. интервалов</small>` },
     { label: "Роль", render: member => escapeHtml(roles[member.role] || member.role || "—") },
     { label: "Фолловеры Twitch", render: member => numberText(member.followers) },
     { label: "Вступил", render: member => dateText(member.joined_at_ms) },
@@ -1266,7 +1267,7 @@ function renderGuildDetail(data) {
       ${description}
       <p class="guild-ranking-note">${escapeHtml(rosterStatus)} ${escapeHtml(followerNote)}</p>
       <div class="panel-head guild-detail-members-head">
-        <div><h3>Участники</h3><p>Сохранённые публичные данные последнего опроса состава</p></div>
+        <div><h3>Участники</h3><p>Сначала самые активные · по числу уникальных 30-минутных интервалов за всю историю наблюдений</p></div>
         <span class="count-chip">${numberText(members.length)}</span>
       </div>
       ${memberRows}

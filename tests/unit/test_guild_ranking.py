@@ -15,7 +15,7 @@ from app.modules.chat.module import ChatModule
 from app.modules.guilds.module import GuildsModule
 from app.modules.mine.module import MineModule
 from app.modules.twitch.module import TwitchModule
-from app.web.api import _guild_ranking
+from app.web.api import _guild_ranking, guild_detail
 
 
 class FakeRegistry:
@@ -177,6 +177,14 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     self.assertEqual(rows["1"]["member_count"], 2)
                     self.assertEqual(rows["1"]["known_member_count"], 2)
                     self.assertEqual(rows["1"]["followers_total"], 125)
+
+                    card = guild_detail(request, "1")
+                    self.assertEqual(
+                        [(member["login"], member["activity_windows"]) for member in card["members"]],
+                        [("alice", 2), ("bob", 1)],
+                    )
+                    self.assertEqual(card["members"][0]["followers"], 125)
+                    self.assertEqual(card["members"][1]["followers"], 0)
 
                     self.assertEqual(rows["2"]["activity_windows"], 3)
                     self.assertEqual(rows["2"]["active_lots"], 1)
