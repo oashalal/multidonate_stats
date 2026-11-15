@@ -12,7 +12,7 @@ from app.core.performance import CollectorPerformanceMetrics
 from app.modules.auction.module import AuctionModule
 
 EXPECTED_CYCLE_STEPS = {
-    "payload_filter", "snapshot_db", "snapshot_players", "catalog", "config",
+    "payload_filter", "catalog", "config",
     "lots_prepare", "lots_deactivate", "lots_upsert", "players", "item_samples",
     "enhancement_samples", "cohort_samples", "market_sample", "price_points",
     "reference_values", "commit",
@@ -83,7 +83,7 @@ class AuctionCollectorStepTests(unittest.TestCase):
         self.assertGreater(sample["steps"]["lots_upsert"]["db_ms"], 0.0)
         self.assertGreater(sample["steps"]["commit"]["db_ms"], 0.0)
         # A step never exceeds the module's total SQLite time, which includes the core database.
-        self.assertGreaterEqual(sample["db_ms"], sample["steps"]["snapshot_players"]["db_ms"])
+        self.assertGreaterEqual(sample["db_ms"], sample["steps"]["players"]["db_ms"])
 
     def test_cycle_still_stores_the_same_data_with_metrics_enabled(self):
         async def scenario(module, metrics):
