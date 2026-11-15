@@ -505,13 +505,14 @@ function withCompetitionRank(rows, key) {
 }
 
 function renderTwitchChip(section) {
-  const followers = Number(section?.stats?.followers);
-  if (!section?.available || !(followers > 0)) return "";
-  const label = `Twitch · ${numberText(followers)} ${pluralRu(followers, "фолловер", "фолловера", "фолловеров")}`;
+  if (!section?.available) return "";
+  const followers = Number(section.stats?.followers);
   const url = twitchChannelUrl(section.channel?.login);
-  const chip = url
-    ? `<a class="tag twitch-chip" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`
-    : `<span class="tag twitch-chip">${escapeHtml(label)}</span>`;
+  if (!url) return "";
+  const label = followers > 0
+    ? `Twitch · ${numberText(followers)} ${pluralRu(followers, "фолловер", "фолловера", "фолловеров")}`
+    : "Twitch";
+  const chip = `<a class="tag twitch-chip" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`;
   return `<div class="profile-chips">${chip}${section.live ? twitchLiveBadge(section.live.viewer_count) : ""}</div>`;
 }
 
@@ -526,16 +527,22 @@ function renderTwitchProfile(section) {
       <div><strong class="twitch-title">${escapeHtml(live.title || "Трансляция без названия")}</strong>
       <small>${escapeHtml(live.game_name || "Категория не указана")} · в эфире ${escapeHtml(twitchDuration(live.started_at))}</small></div>
     </div>` : "";
+  const followerMetric = Number(stats.followers) > 0
+    ? metric("Фолловеров", numberText(stats.followers))
+    : "";
+  const rankMetric = stats.rank
+    ? metric("Место среди игроков", `${numberText(stats.rank)} из ${numberText(stats.ranked_players)}`)
+    : "";
   return `<section class="profile-section">
     <div class="section-heading"><span class="section-icon">📺</span><div><h3>Twitch</h3><p>Канал игрока на twitch.tv: ник в игре совпадает с ником на Twitch</p></div></div>
     ${liveBlock}
     <div class="mini-metrics">
-      ${metric("Фолловеров", numberText(stats.followers))}
-      ${metric("Место среди игроков", stats.rank ? `${numberText(stats.rank)} из ${numberText(stats.ranked_players)}` : "—")}
+      ${followerMetric}
+      ${rankMetric}
       ${metric("Тип канала", TWITCH_BROADCASTER_LABELS[channel.broadcaster_type] || TWITCH_BROADCASTER_LABELS[""])}
     </div>
     <p>${twitchLink(channel.login, "Открыть канал на Twitch")}</p>
-    <p class="muted">Число фолловеров обновляется по расписанию (последняя проверка: ${escapeHtml(dateText(section.followers_checked_at))}). Раздел показывается, если у канала есть хотя бы один фолловер.</p>
+    <p class="muted">Канал показывается после подтверждения совпадения ника. Счётчик фолловеров и место в рейтинге отображаются, если у канала есть хотя бы один фолловер; последняя проверка: ${escapeHtml(dateText(section.followers_checked_at))}.</p>
   </section>`;
 }
 

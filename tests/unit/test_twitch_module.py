@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import string
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -155,16 +156,22 @@ class CollectionTests(TwitchModuleTestCase):
             {row["login"] for row in self.rows(module)}, {"alice", "zed_1", "a" * 25},
         )
 
-    async def test_users_are_resolved_in_batches_of_100_with_a_per_cycle_cap(self):
-        players = [f"player_{index:04d}" for index in range(650)]
+    async def test_users_are_resolved_in_batches_of_100_without_alphabetical_bias(self):
+        # More logins than the 500-per-cycle budget, spread across the full alphabet.
+        players = [f"{letter}player_{index:04d}" for letter in string.ascii_lowercase for index in range(30)]
         twitch = FakeTwitch(users={})
         module = await self.make_module(twitch, players=players)
         await module.collect_once()
         user_calls = [params for path, params in twitch.calls if path == "/users"]
         self.assertEqual(len(user_calls), twitch_module.USERS_BATCHES_PER_CYCLE)
         self.assertTrue(all(len(values(params, "login")) <= 100 for params in user_calls))
+        first_cycle_logins = [login for params in user_calls for login in values(params, "login")]
+        self.assertEqual(len(first_cycle_logins), 500)
+        self.assertEqual(len(set(first_cycle_logins)), 500)
+        # Before the fix, the alphabetically sorted LIMIT repeatedly favored early letters.
+        self.assertEqual({login[0] for login in first_cycle_logins}, set(string.ascii_lowercase))
         statuses = [row["status"] for row in self.rows(module, "SELECT status FROM twitch_channels")]
-        self.assertEqual(statuses.count("pending"), 150)
+        self.assertEqual(statuses.count("pending"), 280)
         await module.collect_once()
         self.assertEqual(
             self.rows(module, "SELECT COUNT(*) AS n FROM twitch_channels WHERE status='pending'")[0]["n"], 0,
@@ -432,10 +439,26 @@ class ReadModelTests(TwitchModuleTestCase):
         await module.collect_once()
         return module
 
-    async def test_profile_is_available_only_when_followers_are_positive(self):
+    async def test_profile_shows_confirmed_channel_even_without_followers(self):
         module = await self.seeded()
         carol = await module.player_profile("carol")
-        self.assertEqual(carol, {"available": False, "stats": {}, "observations": [], "events": []})
+        self.assertTrue(carol["available"])
+        self.assertEqual(
+            carol["channel"],
+            {"login": "carol", "display_name": "Carol", "broadcaster_type": ""},
+        )
+        self.assertEqual(
+            carol["stats"], {"followers": 0, "rank": None, "ranked_players": 3},
+        )
+
+        # A channel remains visible while its follower metric is awaiting collection.
+        module.db.db.execute("UPDATE twitch_channels SET followers=NULL WHERE login='carol'")
+        module.db.db.commit()
+        carol_without_metric = await module.player_profile("carol")
+        self.assertTrue(carol_without_metric["available"])
+        self.assertIsNone(carol_without_metric["stats"]["followers"])
+        self.assertIsNone(carol_without_metric["stats"]["rank"])
+
         for missing in ("erin", "nobody", "bad login!", "UPPER.dot", ""):
             self.assertFalse((await module.player_profile(missing))["available"])
 
@@ -516,7 +539,8 @@ class ReadModelTests(TwitchModuleTestCase):
         section = profile.json()["modules"]["twitch"]
         self.assertTrue(section["available"])
         self.assertEqual(section["stats"]["followers"], 500)
-        self.assertFalse(hidden.json()["modules"]["twitch"]["available"])
+        self.assertTrue(hidden.json()["modules"]["twitch"]["available"])
+        self.assertEqual(hidden.json()["modules"]["twitch"]["stats"]["followers"], 0)
         self.assertEqual(listing["items"][0]["id"], "twitch")
         self.assertTrue(listing["items"][0]["configured"])
         # Nothing sensitive or internal leaks into public responses.
