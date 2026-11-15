@@ -1319,7 +1319,7 @@ function renderGuildRanking(ranking) {
             <th scope="col">Гильдия</th><th scope="col">Уровень</th><th scope="col">Опыт</th>
             <th scope="col">Участники</th><th scope="col">Фолловеры Σ</th>
             <th scope="col">Интервалы активности Σ</th><th scope="col">Активные лоты</th>
-            <th scope="col">Ячейки шахты</th><th scope="col">Сообщения</th><th scope="col">Уровни игроков Σ</th>
+            <th scope="col">Ячейки шахты</th><th scope="col">Сообщения</th><th scope="col">Сумма уровней персонажей Σ</th>
           </tr></thead>
           <tbody data-guild-ranking-rows>
             ${rows.length ? rows.slice(0, 15).map(guildRankingRow).join("") : '<tr><td colspan="10">Пока нет гильдий. Данные появятся после первого успешного опроса каталога.</td></tr>'}
