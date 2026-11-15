@@ -101,9 +101,7 @@ test("profile chip links a confirmed channel and shows its follower count only w
 
 test("profile chip never links an invalid login and escapes labels", () => {
   const html = app.renderTwitchChip(section({ channel: { login: '"><img src=x>' } }));
-  assert.doesNotMatch(html, /href=/);
-  assert.doesNotMatch(html, /<img/);
-  assert.match(html, /twitch-chip/);
+  assert.equal(html, "");
 });
 
 test("profile tab shows followers, rank, channel type and live block", () => {
