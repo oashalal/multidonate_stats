@@ -14,6 +14,7 @@ from app.modules.auction.module import AuctionModule
 from app.modules.chat.module import ChatModule
 from app.modules.guilds.module import GuildsModule
 from app.modules.mine.module import MineModule
+from app.modules.twitch.module import TwitchModule
 from app.web.api import _guild_ranking
 
 
@@ -42,6 +43,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     "auction": AuctionModule(context),
                     "mine": MineModule(context),
                     "chat": ChatModule(context),
+                    "twitch": TwitchModule(context),
                 }
                 try:
                     for module in modules.values():
@@ -71,8 +73,9 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     ):
                         guild_db.execute(
                             """INSERT INTO guilds(
-                                   guild_id,name,level,xp,is_listed,first_seen_at,last_seen_at
-                               ) VALUES(?,?,?,?,1,?,?)""",
+                                   guild_id,name,level,xp,member_count,is_listed,roster_complete,
+                                   first_seen_at,last_seen_at
+                               ) VALUES(?,?,?,?,2,1,1,?,?)""",
                             (guild_id, name, level, xp, now, now),
                         )
                     for guild_id, login in (
@@ -87,6 +90,18 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                             (guild_id, login, now, now, now),
                         )
                     guild_db.commit()
+
+                    twitch_db = modules["twitch"].db.db
+                    twitch_db.executemany(
+                        """INSERT INTO twitch_channels(login,status,followers)
+                           VALUES(?,?,?)""",
+                        [
+                            ("alice", "found", 125),
+                            ("bob", "missing", None),
+                            ("carol", "pending", None),
+                        ],
+                    )
+                    twitch_db.commit()
 
                     auction_db = modules["auction"].db.db
                     for lot_id, seller in (
@@ -149,6 +164,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
 
                     self.assertEqual(result["sources"], {
                         "activity": True, "auction": True, "mine": True, "chat": True,
+                        "twitch": True,
                     })
                     self.assertEqual(rows["1"]["activity_windows"], 3)
                     self.assertEqual(rows["1"]["active_lots"], 3)
@@ -158,6 +174,9 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     self.assertEqual(rows["1"]["players_with_level"], 1)
                     self.assertEqual(rows["1"]["guild_level"], 8)
                     self.assertEqual(rows["1"]["guild_xp"], 12000)
+                    self.assertEqual(rows["1"]["member_count"], 2)
+                    self.assertEqual(rows["1"]["known_member_count"], 2)
+                    self.assertEqual(rows["1"]["followers_total"], 125)
 
                     self.assertEqual(rows["2"]["activity_windows"], 3)
                     self.assertEqual(rows["2"]["active_lots"], 1)
@@ -165,11 +184,14 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     self.assertEqual(rows["2"]["chat_messages"], 3)
                     self.assertEqual(rows["2"]["total_player_levels"], 10)
                     self.assertEqual(rows["2"]["players_with_level"], 1)
+                    # A still-pending Twitch lookup keeps the whole guild total unknown.
+                    self.assertIsNone(rows["2"]["followers_total"])
 
                     modules["auction"].enabled = False
                     without_auction = _guild_ranking(request, modules["guilds"])
                     self.assertFalse(without_auction["sources"]["auction"])
                     self.assertIsNone(without_auction["items"][0]["active_lots"])
+                    self.assertEqual(without_auction["items"][0]["followers_total"], 125)
                 finally:
                     for module in reversed(list(modules.values())):
                         await module.close()
