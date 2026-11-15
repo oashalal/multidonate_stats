@@ -157,6 +157,7 @@ Read-only сборщик и веб-интерфейс общей статист�
 | GET /api/modules | Список зарегистрированных модулей |
 | GET /api/modules/{module_id}/view | Модель представления модуля |
 | GET /api/modules/{module_id}/normalized?limit=30 | Нормализованные данные, limit от 1 до 200 |
+| GET /api/modules/guilds/{guild_id} | Публичная карточка гильдии, известный активный состав и счётчики фолловеров Twitch |
 | GET /api/modules/{module_id}/players/{login} | Профиль игрока в одном модуле |
 | GET /api/players?q=&limit=100&offset=0 | Поиск и постраничный список игроков |
 | GET /api/activity?limit=20&tz=UTC | Общая активность всех модулей за 24 часа и 30 дней, графики и рейтинги игроков |
