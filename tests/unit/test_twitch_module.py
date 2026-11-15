@@ -532,7 +532,8 @@ class ReadModelTests(TwitchModuleTestCase):
         section = profile.json()["modules"]["twitch"]
         self.assertTrue(section["available"])
         self.assertEqual(section["stats"]["followers"], 500)
-        self.assertFalse(hidden.json()["modules"]["twitch"]["available"])
+        self.assertTrue(hidden.json()["modules"]["twitch"]["available"])
+        self.assertEqual(hidden.json()["modules"]["twitch"]["stats"]["followers"], 0)
         self.assertEqual(listing["items"][0]["id"], "twitch")
         self.assertTrue(listing["items"][0]["configured"])
         # Nothing sensitive or internal leaks into public responses.

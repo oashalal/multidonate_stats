@@ -386,7 +386,7 @@ class TwitchModule(BaseModule):
             (normalized,),
         ).fetchone()
         if row is None:
-            # Профиль показывает Twitch только при подтверждённых фолловерах > 0.
+            # Канал показывается после подтверждённого совпадения в GET /users; followers — отдельная метрика.
             return unavailable
         followers = int(row["followers"]) if row["followers"] is not None else None
         ranking = db.execute(
