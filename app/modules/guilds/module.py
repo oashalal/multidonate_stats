@@ -458,15 +458,16 @@ class GuildsModule(BaseModule):
             await self.ctx.core_db.add_players(players, self.module_id, record_activity=False)
 
     def ranking_memberships(self) -> list[dict[str, Any]]:
-        """Return listed guilds with their last-known active public member logins."""
+        """Return every known guild with its last-known active public member logins."""
         rows = self.db.db.execute(
             """
-            SELECT g.guild_id,g.name,g.tag,g.level,g.xp,m.login
+            SELECT g.guild_id,g.name,g.tag,g.level,g.xp,g.member_count,g.member_limit,
+                g.emblem,g.description,g.is_open,g.is_listed,g.roster_complete,
+                g.first_seen_at,g.last_seen_at,g.last_detail_at,m.login
             FROM guilds AS g
             LEFT JOIN guild_memberships AS m
               ON m.guild_id=g.guild_id AND m.active=1
-            WHERE g.is_listed=1
-            ORDER BY g.name COLLATE NOCASE,g.guild_id,m.login COLLATE NOCASE
+            ORDER BY g.is_listed DESC,g.name COLLATE NOCASE,g.guild_id,m.login COLLATE NOCASE
             """
         ).fetchall()
         grouped: dict[str, dict[str, Any]] = {}
@@ -480,6 +481,16 @@ class GuildsModule(BaseModule):
                     "tag": row["tag"],
                     "guild_level": row["level"],
                     "guild_xp": row["xp"],
+                    "member_count": row["member_count"],
+                    "member_limit": row["member_limit"],
+                    "emblem": row["emblem"],
+                    "description": row["description"],
+                    "is_open": None if row["is_open"] is None else bool(row["is_open"]),
+                    "is_listed": bool(row["is_listed"]),
+                    "roster_complete": None if row["roster_complete"] is None else bool(row["roster_complete"]),
+                    "first_seen_at": row["first_seen_at"],
+                    "last_seen_at": row["last_seen_at"],
+                    "last_detail_at": row["last_detail_at"],
                     "members": [],
                 }
                 grouped[guild_id] = guild
@@ -487,6 +498,44 @@ class GuildsModule(BaseModule):
             if isinstance(login, str) and login:
                 guild["members"].append(login.casefold())
         return list(grouped.values())
+
+    def guild_profile(self, guild_id: str) -> dict[str, Any] | None:
+        """Return a saved public guild card and every currently known active roster member."""
+        normalized_id = str(guild_id).strip() if guild_id is not None else ""
+        if not normalized_id or len(normalized_id) > 128:
+            return None
+        db = self.db.db
+        row = db.execute(
+            """
+            SELECT guild_id,name,tag,emblem,level,xp,member_count,member_limit,is_open,
+                description,is_listed,roster_complete,first_seen_at,last_seen_at,last_detail_at
+            FROM guilds WHERE guild_id=?
+            """,
+            (normalized_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        members = [
+            dict(member) for member in db.execute(
+                """
+                SELECT login,display_name,role,joined_at_ms,first_seen_at,last_seen_at,last_observed_at
+                FROM guild_memberships
+                WHERE guild_id=? AND active=1
+                ORDER BY
+                    CASE role WHEN 'leader' THEN 0 WHEN 'lead' THEN 1
+                        WHEN 'officer' THEN 2 ELSE 3 END,
+                    login COLLATE NOCASE
+                """,
+                (normalized_id,),
+            ).fetchall()
+        ]
+        guild = dict(row)
+        guild["is_open"] = None if guild["is_open"] is None else bool(guild["is_open"])
+        guild["is_listed"] = bool(guild["is_listed"])
+        guild["roster_complete"] = (
+            None if guild["roster_complete"] is None else bool(guild["roster_complete"])
+        )
+        return {"guild": guild, "members": members, "known_member_count": len(members)}
 
     async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
         limit = max(1, min(int(limit), 200))

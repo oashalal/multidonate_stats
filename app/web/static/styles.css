@@ -541,3 +541,93 @@ a.twitch-chip:hover { background: rgba(145,70,255,.28); }
 .twitch-live-banner > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .twitch-live-banner small { color: var(--muted); font-size: 10px; }
 @media (max-width: 800px) { .twitch-title { max-width: 200px; } }
+
+
+/* Combined guild directory, sortable ranking, and native detail dialog. */
+.guild-ranking-controls input {
+  min-width: 220px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0f1620;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+.guild-ranking-controls input:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+.guild-ranking-search-label { flex: 1 1 230px; }
+.guild-ranking-search-label input { width: 100%; }
+.guild-ranking-table { min-width: 1320px; }
+.guild-detail-link {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  max-width: 220px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.guild-detail-link strong { overflow-wrap: anywhere; }
+.guild-detail-link small { color: var(--accent); font-size: 9px; }
+.guild-detail-link:hover small { text-decoration: underline; }
+.guild-detail-dialog {
+  width: min(920px, calc(100vw - 28px));
+  max-width: 920px;
+  max-height: min(86vh, 900px);
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: #111a26;
+  color: var(--text);
+  box-shadow: 0 24px 80px rgba(0,0,0,.52);
+}
+.guild-detail-dialog::backdrop { background: rgba(3,7,12,.76); backdrop-filter: blur(3px); }
+.guild-detail-dialog-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--border);
+  background: #111a26;
+}
+.guild-detail-dialog-head h2 { margin: 5px 0 0; font-size: 20px; overflow-wrap: anywhere; }
+.guild-detail-close {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(95,139,194,.10);
+  color: var(--text);
+  font: inherit;
+  font-size: 22px;
+  cursor: pointer;
+}
+.guild-detail-dialog-content { max-height: calc(86vh - 76px); overflow: auto; padding: 18px 20px 22px; }
+.guild-detail-overview { display: grid; gap: 14px; }
+.guild-detail-meta { display: flex; flex-wrap: wrap; gap: 7px 16px; color: var(--muted); font-size: 10px; }
+.guild-detail-description { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #cbd7e6; font-size: 12px; line-height: 1.6; }
+.guild-detail-members-head { margin: 8px 0 0; }
+.guild-detail-members-head h3 { margin: 0; font-size: 14px; }
+.guild-detail-members-head p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
+@media (max-width: 640px) {
+  .guild-ranking-controls input { width: 100%; min-width: 0; }
+  .guild-ranking-search-label { flex: 1 1 100%; }
+  .guild-detail-dialog { width: calc(100vw - 16px); max-height: 92vh; border-radius: 12px; }
+  .guild-detail-dialog-head { padding: 14px; }
+  .guild-detail-dialog-content { max-height: calc(92vh - 64px); padding: 14px; }
+  .guild-detail-dialog-head h2 { font-size: 17px; }
+}

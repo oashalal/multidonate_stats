@@ -100,6 +100,15 @@ class GuildsModuleTests(unittest.TestCase):
             self.assertEqual(view["counts"]["active_memberships"], 2)
             self.assertEqual(view["guilds"][0]["name"], "Wolves")
             self.assertEqual(view["war_board"]["contracts"][0]["contract_id"], "contract-1")
+            guild_card = module.guild_profile("10")
+            self.assertEqual(guild_card["guild"]["name"], "Wolves")
+            self.assertTrue(guild_card["guild"]["roster_complete"])
+            self.assertEqual(
+                [member["login"] for member in guild_card["members"]], ["alice", "bob"]
+            )
+            self.assertEqual(guild_card["members"][0]["display_name"], "Alice")
+            self.assertNotIn("tid", json.dumps(guild_card))
+            self.assertIsNone(module.guild_profile("missing"))
             profile = await module.player_profile("alice")
             self.assertTrue(profile["available"])
             self.assertEqual(profile["stats"]["active_guilds"], 1)

@@ -389,6 +389,48 @@ class TwitchModule(BaseModule):
             "top": top,
         }
 
+    def guild_member_metrics(self, logins: set[str]) -> dict[str, dict[str, int | None]]:
+        """Return verified follower totals for supplied public guild-member logins.
+
+        A confirmed missing channel contributes zero. A pending, unchecked, or not-yet
+        collected channel remains unknown so an incomplete Twitch scan cannot undercount
+        a guild's total.
+        """
+        normalized = sorted({str(login).strip().lower() for login in logins if login})
+        result: dict[str, dict[str, int | None]] = {}
+        queryable: list[str] = []
+        for login in normalized:
+            if TWITCH_LOGIN_RE.fullmatch(login):
+                queryable.append(login)
+            else:
+                # Twitch cannot contain an identical login with game-only punctuation.
+                result[login] = {"followers": 0}
+
+        db = self.db.db
+        for offset in range(0, len(queryable), 500):
+            batch = queryable[offset:offset + 500]
+            if not batch:
+                continue
+            placeholders = ",".join("?" for _ in batch)
+            rows = db.execute(
+                f"SELECT login,status,followers FROM twitch_channels WHERE login IN ({placeholders})",
+                batch,
+            ).fetchall()
+            for row in rows:
+                status = str(row["status"])
+                followers = row["followers"]
+                if status == "missing":
+                    value = 0
+                elif status == "found" and followers is not None:
+                    value = max(0, int(followers))
+                else:
+                    value = None
+                result[str(row["login"]).casefold()] = {"followers": value}
+
+        for login in queryable:
+            result.setdefault(login, {"followers": None})
+        return result
+
     async def player_profile(self, login: str) -> dict[str, Any]:
         unavailable: dict[str, Any] = {"available": False, "stats": {}, "observations": [], "events": []}
         normalized = login.strip().lower() if isinstance(login, str) else ""
