@@ -13,11 +13,12 @@ Game API (GET / SSE)
 GameApiClient -- cookie только в памяти; ограничение частоты; без POST
         |
         v
-ModuleRegistry -> Auction / City / Mine / Quest / Chat / Guilds / Arena / Crafts
+ModuleRegistry -> Auction / City / Mine / Quest / Chat / Guilds / Twitch / Arena / Crafts
         |
         +----> data/modules/auction.sqlite3
         +----> data/modules/city.sqlite3
         +----> data/modules/guilds.sqlite3
+        +----> data/modules/twitch.sqlite3
         +----> data/modules/mine.sqlite3
         +----> data/modules/quest.sqlite3
         +----> data/modules/chat.sqlite3
@@ -105,6 +106,23 @@ FastAPI -> player-friendly frontend
 
 Для чата действует отдельный физический лимит SQLite: учитываются основной файл, WAL и SHM. При превышении лимита старейшие сообщения удаляются пакетами; связанные упоминания удаляются через внешний ключ, а файл уплотняется. Профиль и статистика отражают сохранённую часть истории, ограниченную этим лимитом.
 
+
+## Twitch
+
+Модуль `twitch` — единственный источник вне игрового API. Он получает через `ModuleContext.twitch` отдельный `TwitchApiClient` (`app/core/twitch_client.py`), который не имеет отношения к `GameApiClient` и `GAME_LSID`. Клиент создаётся в `main.py` только при заданных `TWITCH_CLIENT_ID` и `TWITCH_CLIENT_SECRET`; без них `ctx.twitch is None`, модуль ничего не запрашивает и в `summary()` показывается как неактивный (`enabled=false`, `configured=false`).
+
+Клиент использует app access token (client credentials): токен живёт только в памяти, обновляется заранее и один раз при ответе 401. Разрешены только GET-маршруты `/users`, `/streams`, `/channels/followers`; единственный POST — обмен ключей на токен. Запросы идут с паузой `TWITCH_REQUEST_GAP_SECONDS`; ответы 429/503 запускают общую паузу (`Retry-After` или `Ratelimit-Reset`). Тексты ошибок содержат только путь и статус.
+
+Цикл `collect_once()` состоит из шагов `sync_players`, `resolve_users`, `followers`, `streams` (`BaseModule.step`):
+
+1. `sync_players` читает логины через `CoreDatabase.list_logins()` и добавляет в `twitch_channels` те, что могут быть логином Twitch (`[a-z0-9_]{1,25}`). Модуль **не создаёт игроков** и не пишет в `core.sqlite3`.
+2. `resolve_users` — `GET /users` пакетами по 100 логинов (до 5 пакетов за цикл): находит канал и его числовой ID; ненайденные логины помечаются `missing` и перепроверяются раз в 7 дней.
+3. `followers` — `GET /channels/followers?broadcaster_id=<id>&first=1`, читается только `total`; за цикл обрабатывается не более `TWITCH_FOLLOWERS_BATCH_SIZE` каналов, самые давние проверки первыми, повторная проверка по `TWITCH_FOLLOWERS_TTL_SECONDS`. Запись, на которую Twitch отвечает 400/404, пропускается до следующего TTL и не блокирует очередь.
+4. `streams` — `GET /streams?user_login=...` пакетами по 100; снимок «в эфире» заменяется целиком только после успешного чтения всех пакетов. Если обновление не удавалось дольше `3 × TWITCH_INTERVAL_SECONDS` (но не менее 15 минут), список эфиров скрывается и помечается `live_stale`.
+
+Ошибка отдельного этапа не отменяет независимые этапы, но цикл завершается ошибкой; ответы 401/403/429/503 прерывают остаток цикла. Сырые снимки (`snapshots`) модуль не пишет: сохраняются только поля whitelist в собственных таблицах.
+
+Публичные данные отдаёт общий маршрут `GET /api/modules/twitch/normalized` (топ по фолловерам и список эфиров) и `GET /api/players/{login}` (раздел `twitch` доступен, только если у канала игрока `followers > 0`). Отдельных маршрутов модуль не добавляет.
 
 ## Гильдии
 

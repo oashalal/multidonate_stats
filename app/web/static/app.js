@@ -9,14 +9,14 @@ const state = {
 
 const MODULE_LABELS = {
   auction: "Аукцион", city: "Город", mine: "Шахта", quest: "Поход", chat: "Чаты",
-  guilds: "Гильдии", arena: "Арена", crafts: "Ремёсла",
+  guilds: "Гильдии", twitch: "Twitch", arena: "Арена", crafts: "Ремёсла",
 };
 const SOURCE_LABELS = {
   auction: "Аукцион", city: "Город", mine: "Шахта", quest: "Поход", chat: "Чаты",
-  guilds: "Гильдии", arena: "Арена", crafts: "Ремёсла",
+  guilds: "Гильдии", twitch: "Twitch", arena: "Арена", crafts: "Ремёсла",
 };
-const MODULE_ORDER = ["auction", "mine", "city", "quest", "chat", "guilds", "arena", "crafts"];
-const ICONS = { auction: "⚖", mine: "⛏", city: "🏘", quest: "🧭", chat: "💬", guilds: "🛡", arena: "🏟", crafts: "⚒" };
+const MODULE_ORDER = ["auction", "mine", "city", "quest", "chat", "guilds", "twitch", "arena", "crafts"];
+const ICONS = { auction: "⚖", mine: "⛏", city: "🏘", quest: "🧭", chat: "💬", guilds: "🛡", twitch: "📺", arena: "🏟", crafts: "⚒" };
 const SECTION_LABELS = {
   top: "Основные товары", mid: "Дополнительные товары", case: "Снаряжение",
   shelf1: "Товары", shelf2: "Дополнительные товары", mats: "Материалы",
@@ -462,6 +462,83 @@ function renderGuildsProfile(section) {
   </section>`;
 }
 
+// --- Twitch -----------------------------------------------------------------------------
+// Ссылки строятся только из логина, прошедшего проверку; значения API экранируются.
+const TWITCH_LOGIN_RE = /^[a-z0-9_]{1,25}$/i;
+const TWITCH_BROADCASTER_LABELS = { partner: "Партнёр", affiliate: "Аффилиат", "": "Обычный канал" };
+
+function twitchChannelUrl(login) {
+  const text = String(login ?? "");
+  return TWITCH_LOGIN_RE.test(text) ? `https://www.twitch.tv/${encodeURIComponent(text.toLowerCase())}` : "";
+}
+function twitchLink(login, label) {
+  const url = twitchChannelUrl(login);
+  const text = escapeHtml(label ?? login);
+  return url ? `<a class="text-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
+}
+function pluralRu(count, one, few, many) {
+  const n = Math.abs(Math.trunc(Number(count)));
+  const lastTwo = n % 100, last = n % 10;
+  if (lastTwo >= 11 && lastTwo <= 14) return many;
+  if (last === 1) return one;
+  if (last >= 2 && last <= 4) return few;
+  return many;
+}
+function twitchLiveBadge(viewers) {
+  const n = Number(viewers);
+  return `<span class="live-badge">В ЭФИРЕ${Number.isFinite(n) ? ` · ${numberText(n)}` : ""}</span>`;
+}
+function twitchDuration(startedAt, now = Date.now()) {
+  const started = new Date(startedAt).getTime();
+  if (!startedAt || Number.isNaN(started) || now < started) return "—";
+  const minutes = Math.floor((now - started) / 60000);
+  return minutes < 60 ? `${minutes} мин` : `${Math.floor(minutes / 60)} ч ${minutes % 60} мин`;
+}
+function withCompetitionRank(rows, key) {
+  // Одинаковые значения делят место, как и «место среди игроков» в профиле.
+  let rank = 0, previous;
+  return rows.map((row, index) => {
+    if (index === 0 || row[key] !== previous) rank = index + 1;
+    previous = row[key];
+    return { ...row, rank };
+  });
+}
+
+function renderTwitchChip(section) {
+  const followers = Number(section?.stats?.followers);
+  if (!section?.available || !(followers > 0)) return "";
+  const label = `Twitch · ${numberText(followers)} ${pluralRu(followers, "фолловер", "фолловера", "фолловеров")}`;
+  const url = twitchChannelUrl(section.channel?.login);
+  const chip = url
+    ? `<a class="tag twitch-chip" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`
+    : `<span class="tag twitch-chip">${escapeHtml(label)}</span>`;
+  return `<div class="profile-chips">${chip}${section.live ? twitchLiveBadge(section.live.viewer_count) : ""}</div>`;
+}
+
+function renderTwitchProfile(section) {
+  if (!section?.available) return "";
+  const stats = section.stats || {};
+  const channel = section.channel || {};
+  const live = section.live;
+  const liveBlock = live ? `
+    <div class="twitch-live-banner">
+      ${twitchLiveBadge(live.viewer_count)}
+      <div><strong class="twitch-title">${escapeHtml(live.title || "Трансляция без названия")}</strong>
+      <small>${escapeHtml(live.game_name || "Категория не указана")} · в эфире ${escapeHtml(twitchDuration(live.started_at))}</small></div>
+    </div>` : "";
+  return `<section class="profile-section">
+    <div class="section-heading"><span class="section-icon">📺</span><div><h3>Twitch</h3><p>Канал игрока на twitch.tv: ник в игре совпадает с ником на Twitch</p></div></div>
+    ${liveBlock}
+    <div class="mini-metrics">
+      ${metric("Фолловеров", numberText(stats.followers))}
+      ${metric("Место среди игроков", stats.rank ? `${numberText(stats.rank)} из ${numberText(stats.ranked_players)}` : "—")}
+      ${metric("Тип канала", TWITCH_BROADCASTER_LABELS[channel.broadcaster_type] || TWITCH_BROADCASTER_LABELS[""])}
+    </div>
+    <p>${twitchLink(channel.login, "Открыть канал на Twitch")}</p>
+    <p class="muted">Число фолловеров обновляется по расписанию (последняя проверка: ${escapeHtml(dateText(section.followers_checked_at))}). Раздел показывается, если у канала есть хотя бы один фолловер.</p>
+  </section>`;
+}
+
 async function openPlayer(login) {
   state.selectedLogin = login;
   $("#players-list").querySelectorAll(".player-row").forEach(row => {
@@ -516,11 +593,12 @@ async function openPlayer(login) {
     if (moduleSections.mine?.available) tabs.push({ id: "mine", label: "Шахта", content: renderMineProfile(moduleSections.mine) });
     if (moduleSections.guilds?.available) tabs.push({ id: "guilds", label: "Гильдии", content: renderGuildsProfile(moduleSections.guilds) });
     if (moduleSections.chat?.available) tabs.push({ id: "chat", label: "Чаты", content: renderChatProfile(moduleSections.chat) });
+    if (moduleSections.twitch?.available) tabs.push({ id: "twitch", label: "Twitch", content: renderTwitchProfile(moduleSections.twitch) });
 
     panel.innerHTML = `
       <div class="profile-head">
         <span class="avatar avatar-large">${escapeHtml((player.display_name || login).slice(0, 1).toUpperCase())}</span>
-        <div><div class="eyebrow">ПРОФИЛЬ ИГРОКА</div><h2>${escapeHtml(player.display_name || login)}</h2><p class="profile-login">@${escapeHtml(login)}</p></div>
+        <div><div class="eyebrow">ПРОФИЛЬ ИГРОКА</div><h2>${escapeHtml(player.display_name || login)}</h2><p class="profile-login">@${escapeHtml(login)}</p>${renderTwitchChip(moduleSections.twitch)}</div>
       </div>
       <div class="profile-source-tabs" role="tablist" aria-label="Источники данных профиля">
         ${tabs.map((tab, index) => `<button type="button" class="profile-source-tab ${index === 0 ? "active" : ""}" data-profile-tab="${tab.id}" role="tab" aria-selected="${index === 0}">${tab.label}</button>`).join("")}
@@ -1298,6 +1376,55 @@ function renderGuilds(data) {
     </section>`;
 }
 
+function renderTwitch(data) {
+  if (data.configured === false) {
+    return `<section class="panel content-panel">${empty("Twitch пока не подключён", "Администратору нужно задать TWITCH_CLIENT_ID и TWITCH_CLIENT_SECRET в настройках сервера.")}</section>`;
+  }
+  const counts = data.counts || {};
+  const live = withCompetitionRank(Array.isArray(data.live) ? data.live : [], "viewer_count");
+  const top = withCompetitionRank(Array.isArray(data.top) ? data.top : [], "followers");
+  const streamer = r => `<button class="text-link" data-player="${escapeHtml(r.login)}">${escapeHtml(r.display_name || r.login)}</button> <span class="muted">${twitchLink(r.login, "↗")}</span>`;
+  const liveNotice = data.live_stale
+    ? `<div class="notice">Данные об эфирах устарели (последнее обновление: ${escapeHtml(dateText(data.live_updated_at))}). Список «в эфире» скрыт до следующей успешной проверки.</div>`
+    : !data.live_updated_at
+      ? `<div class="notice">Эфиры ещё не проверялись: данные появятся после первого цикла сбора.</div>` : "";
+  const liveTable = table([
+    { label: "#", render: r => numberText(r.rank) },
+    { label: "Стример", render: streamer },
+    { label: "Зрители", render: r => `<strong>${numberText(r.viewer_count)}</strong>` },
+    { label: "Категория", render: r => escapeHtml(r.game_name || "—") },
+    { label: "Название", render: r => `<span class="twitch-title">${escapeHtml(r.title || "—")}</span>` },
+    { label: "В эфире", render: r => escapeHtml(twitchDuration(r.started_at)) },
+    { label: "Фолловеры", render: r => numberText(r.followers) },
+  ], live, data.live_stale || !data.live_updated_at ? "Нет актуальных данных об эфирах." : "Сейчас никто из игроков не стримит.");
+  const topTable = table([
+    { label: "#", render: r => numberText(r.rank) },
+    { label: "Стример", render: streamer },
+    { label: "Фолловеры", render: r => `<strong>${numberText(r.followers)}</strong>` },
+    { label: "Тип канала", render: r => escapeHtml(TWITCH_BROADCASTER_LABELS[r.broadcaster_type] || TWITCH_BROADCASTER_LABELS[""]) },
+    { label: "Статус", render: r => r.live_viewers == null ? "—" : twitchLiveBadge(r.live_viewers) },
+  ], top, "Пока нет игроков с фолловерами на Twitch. Данные появятся после проверки ников.");
+  return `
+    <section class="panel content-panel">
+      <div class="mini-metrics">
+        ${metric("Каналов найдено", numberText(counts.found ?? 0), "ник в игре совпал с ником на Twitch")}
+        ${metric("С фолловерами", numberText(counts.with_followers ?? 0))}
+        ${metric("Сейчас в эфире", numberText(counts.live ?? 0))}
+        ${metric("Ников проверено", numberText((counts.tracked ?? 0) - (counts.pending ?? 0)), `из ${numberText(counts.tracked ?? 0)}`)}
+      </div>
+    </section>
+    <section class="panel content-panel">
+      <div class="panel-head"><div><h2>Сейчас в эфире</h2><p>Игроки, которые стримят прямо сейчас, по числу зрителей</p></div><span class="count-chip">${numberText(live.length)}</span></div>
+      ${liveNotice}
+      ${liveTable}
+    </section>
+    <section class="panel content-panel">
+      <div class="panel-head"><div><h2>Топ стримеров по фолловерам</h2><p>Игроки, чей ник в игре совпадает с каналом на Twitch</p></div><span class="count-chip">${numberText(top.length)}</span></div>
+      ${topTable}
+      <p class="muted">Фолловеры обновляются по расписанию, поэтому могут отставать от Twitch. Совпадение определяется по нику, а не по подтверждённой привязке аккаунта.</p>
+    </section>`;
+}
+
 function renderGenericModule(moduleId, data) {
   if (moduleId === "arena") return `<section class="panel content-panel">${empty("Статистика арены пока недоступна", "Когда появятся общие результаты боёв, здесь будут показаны матчи и достижения игроков.")}</section>`;
   if (moduleId === "crafts") return `<section class="panel content-panel">${empty("Статистика ремёсел появится позже", "Здесь появятся общие сведения о создании предметов и мастерах.")}</section>`;
@@ -1311,6 +1438,7 @@ function renderModuleContent(moduleId, data) {
   if (moduleId === "quest") return renderQuest(data);
   if (moduleId === "chat") return renderChat(data);
   if (moduleId === "guilds") return renderGuilds(data);
+  if (moduleId === "twitch") return renderTwitch(data);
   return renderGenericModule(moduleId, data);
 }
 

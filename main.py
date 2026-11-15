@@ -19,6 +19,7 @@ from app.core.logging_config import configure_logging
 from app.core.module import ModuleContext
 from app.core.performance import CollectorPerformanceMetrics
 from app.core.registry import ModuleRegistry
+from app.core.twitch_client import TwitchApiClient
 import app.modules as modules_package
 from app.web.api import router as api_router
 from app.web.debug import router as debug_router
@@ -69,11 +70,14 @@ async def lifespan(app: FastAPI):
     core_db = CoreDatabase(settings.core_db_path, performance_metrics=performance_metrics)
     await core_db.open()
     api = GameApiClient(settings, performance_metrics=performance_metrics)
+    # Внешний Twitch API нужен только модулю twitch; без ключей клиент не создаётся.
+    twitch = TwitchApiClient(settings, performance_metrics=performance_metrics) if settings.twitch_configured else None
     ctx = ModuleContext(
         api=api,
         core_db=core_db,
         data_dir=settings.modules_dir,
         performance_metrics=performance_metrics,
+        twitch=twitch,
     )
     registry = build_modules(ctx)
     app.state.core_db = core_db
@@ -109,6 +113,8 @@ async def lifespan(app: FastAPI):
         for module in registry.all():
             await module.close()
         await api.close()
+        if twitch is not None:
+            await twitch.close()
         await core_db.close()
         log.info("Сборщик остановлен")
 

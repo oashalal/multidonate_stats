@@ -14,6 +14,7 @@ from typing import Any
 from .config import settings
 from .database import CoreDatabase, ModuleDatabase
 from .http_client import GameApiClient, GameApiError
+from .twitch_client import TwitchApiError
 from .utils import extract_logins, utc_now
 from .performance import CollectorPerformanceMetrics
 
@@ -29,6 +30,8 @@ class ModuleContext:
     core_db: CoreDatabase
     data_dir: Path
     performance_metrics: CollectorPerformanceMetrics | None = None
+    # Внешний read-only клиент Twitch (None, если TWITCH_CLIENT_ID/SECRET не заданы).
+    twitch: Any = None
 
 
 def measured_view(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
@@ -171,9 +174,9 @@ class BaseModule(ABC):
                 status = "error"
                 message = type(exc).__name__
                 self.last_error = type(exc).__name__
-                # GameApiError text is built by the client from the endpoint path
-                # and status code only (no query, body or cookie), so it is safe to log.
-                detail = str(exc) if isinstance(exc, GameApiError) else type(exc).__name__
+                # GameApiError/TwitchApiError text is built by the client from the endpoint
+                # path and status code only (no query, body, cookie or token), so it is safe to log.
+                detail = str(exc) if isinstance(exc, (GameApiError, TwitchApiError)) else type(exc).__name__
                 self.log.error("Ошибка цикла сбора: %s", detail)
             finally:
                 duration_ms = (time.perf_counter() - cycle_started) * 1000

@@ -670,6 +670,11 @@ class CoreDatabase:
             row["sources"] = row["sources"].split(",") if row.get("sources") else []
         return rows, int(total["n"])
 
+    def list_logins(self) -> list[str]:
+        """Return every registered player login (lower-case, sorted) for read-only module sync."""
+        rows = self.db.execute("SELECT login FROM players ORDER BY login COLLATE BINARY").fetchall()
+        return [str(row["login"]) for row in rows]
+
     async def get_player(self, login: str) -> dict[str, Any] | None:
         row = (self.db.execute("SELECT * FROM players WHERE login=? COLLATE NOCASE", (login,))).fetchone()
         if not row:
