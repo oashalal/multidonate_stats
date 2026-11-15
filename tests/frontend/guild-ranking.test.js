@@ -205,3 +205,31 @@ test("guild ranking filters by name and tag and shows only the first 15 sorted r
   assert.equal(count.textContent, "Показано 1 из 1 гильдий");
   assert.ok(tbody.innerHTML.includes("<strong>Guild 3</strong>"));
 });
+
+
+test("guild detail shows each member's activity measure", () => {
+  const app = loadApp();
+  const html = app.renderGuildDetail({
+    guild: {
+      name: "Test guild",
+      level: 3,
+      xp: 100,
+      member_count: 2,
+      is_listed: true,
+      roster_complete: true,
+    },
+    known_member_count: 2,
+    followers_total: 100,
+    sources: { twitch: true },
+    members: [
+      { login: "active", display_name: "Active", role: "member", activity_windows: 7, followers: 100 },
+      { login: "quiet", display_name: "Quiet", role: "member", activity_windows: 1, followers: 0 },
+    ],
+  });
+
+  assert.ok(html.includes("Активность"));
+  assert.ok(html.includes("30-мин. интервалов"));
+  assert.ok(html.includes(">7<"));
+  assert.ok(html.includes(">1<"));
+  assert.ok(html.includes("Сначала самые активные"));
+});
