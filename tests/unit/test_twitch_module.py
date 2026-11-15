@@ -488,10 +488,6 @@ class ReadModelTests(TwitchModuleTestCase):
         self.assertEqual([row["live_viewers"] for row in view["top"]], [90, 40, None])
         self.assertEqual([row["login"] for row in view["live"]], ["bob", "alice"])
         self.assertEqual(view["live"][0]["title"], "Bob live")
-        module.db.db.execute("UPDATE twitch_channels SET followers=NULL WHERE login='alice'")
-        module.db.db.commit()
-        unknown_live = await module.normalized_view(100)
-        self.assertIsNone(next(row for row in unknown_live["live"] if row["login"] == "alice")["followers"])
         self.assertFalse(view["live_stale"])
         self.assertNotIn("twitch_id", str(view))
 
@@ -499,6 +495,11 @@ class ReadModelTests(TwitchModuleTestCase):
         self.assertEqual(len((await module.normalized_view(0))["top"]), 1)
         self.assertEqual(len((await module.normalized_view(10_000))["top"]), 3)
         self.assertEqual(len((await module.normalized_view(2_000))["top"]), 3)
+
+        module.db.db.execute("UPDATE twitch_channels SET followers=NULL WHERE login='alice'")
+        module.db.db.commit()
+        unknown_live = await module.normalized_view(100)
+        self.assertIsNone(next(row for row in unknown_live["live"] if row["login"] == "alice")["followers"])
 
     async def test_stale_live_data_is_hidden(self):
         module = await self.seeded()
