@@ -529,6 +529,7 @@ class CoreDatabase:
                            AS observation_buckets
                 FROM player_activity
                 WHERE first_seen_at >= ? AND first_seen_at < ?
+                  AND NOT (source='auction' AND kind='observation')
                 """.strip()
                 for _ in buckets
             )
