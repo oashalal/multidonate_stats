@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -54,7 +55,17 @@ def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
     """Combine public guild rosters with compact statistics owned by each source module."""
     groups = guild_module.ranking_memberships()
     logins = {login for guild in groups for login in guild["members"]}
-    core_activity = request.app.state.core_db.get_activity_windows_for_logins(logins)
+    activity_now = datetime.now(timezone.utc)
+    activity_7d = request.app.state.core_db.get_activity_windows_for_logins(
+        logins,
+        since=activity_now - timedelta(days=7),
+        until=activity_now,
+    )
+    activity_24h = request.app.state.core_db.get_activity_windows_for_logins(
+        logins,
+        since=activity_now - timedelta(hours=24),
+        until=activity_now,
+    )
     auction_metrics = _guild_source_metrics(request, "auction", logins)
     mine_metrics = _guild_source_metrics(request, "mine", logins)
     chat_metrics = _guild_source_metrics(request, "chat", logins)
@@ -86,7 +97,10 @@ def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
             "known_member_count": len(members),
             "is_listed": guild["is_listed"],
             "roster_complete": guild["roster_complete"],
-            "activity_windows": sum(core_activity.get(login, 0) for login in members),
+            "activity_windows_7d": sum(activity_7d.get(login, 0) for login in members),
+            "activity_windows_24h": sum(activity_24h.get(login, 0) for login in members),
+            # Backwards-compatible alias: activity_windows now means the last 7 days.
+            "activity_windows": sum(activity_7d.get(login, 0) for login in members),
             "active_lots": member_sum(auction_metrics, members, "active_lots"),
             "mine_cells": member_sum(mine_metrics, members, "mine_cells"),
             "chat_messages": member_sum(chat_metrics, members, "chat_messages"),
@@ -167,21 +181,34 @@ def guild_detail(request: Request, guild_id: str):
     members = profile["members"]
     logins = {str(member["login"]).casefold() for member in members}
     twitch_metrics = _guild_source_metrics(request, "twitch", logins)
-    activity_windows = request.app.state.core_db.get_activity_windows_for_logins(logins)
+    activity_now = datetime.now(timezone.utc)
+    activity_7d = request.app.state.core_db.get_activity_windows_for_logins(
+        logins,
+        since=activity_now - timedelta(days=7),
+        until=activity_now,
+    )
+    activity_24h = request.app.state.core_db.get_activity_windows_for_logins(
+        logins,
+        since=activity_now - timedelta(hours=24),
+        until=activity_now,
+    )
     for member in members:
         login = str(member["login"]).casefold()
         member["followers"] = (
             twitch_metrics.get(login, {}).get("followers")
             if twitch_metrics is not None else None
         )
-        member["activity_windows"] = int(activity_windows.get(login, 0))
+        member["activity_windows_7d"] = int(activity_7d.get(login, 0))
+        member["activity_windows_24h"] = int(activity_24h.get(login, 0))
+        # Keep the previous response field as an alias for the weekly value.
+        member["activity_windows"] = member["activity_windows_7d"]
 
-    # The card uses the same unique 30-minute activity windows as the public
-    # player activity ranking. Sort most active members first; role and login
-    # provide deterministic ordering when activity is equal.
+    # Weekly activity is the primary order, with daily activity as the secondary
+    # signal. Role and login keep the ordering deterministic on a full tie.
     role_order = {"leader": 0, "lead": 1, "officer": 2}
     members.sort(key=lambda member: (
-        -int(member.get("activity_windows") or 0),
+        -int(member.get("activity_windows_7d") or 0),
+        -int(member.get("activity_windows_24h") or 0),
         role_order.get(str(member.get("role") or ""), 3),
         str(member.get("login") or "").casefold(),
     ))
