@@ -114,7 +114,7 @@ class AuctionAnalyticsTests(unittest.TestCase):
             ("bob", "interaction", 1),
         ])
 
-    def test_returning_to_a_previous_market_state_creates_a_new_point(selfself):
+    def test_returning_to_a_previous_market_state_creates_a_new_point(self):
         async def scenario(auction):
             state_a = {"lots": [lot("a", "sword", 100)]}
             state_b = {"lots": [lot("b", "sword", 200)]}
