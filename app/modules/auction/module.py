@@ -391,12 +391,17 @@ class AuctionModule(BaseModule):
             with self.step("lots_deactivate"):
                 db.execute("UPDATE auction_lots_current SET active=0")
             sellers: dict[str, str] = {}
+            new_lot_sellers: dict[str, str] = {}
             with self.step("lots_upsert"):
                 for lot in lots:
                     if not isinstance(lot, dict) or lot.get("id") is None:
                         continue
                     lot_id = str(lot["id"])
                     seller = valid_login(lot.get("s"))
+                    is_new_lot = db.execute(
+                        "SELECT 1 FROM auction_lots_current WHERE lot_id=?",
+                        (lot_id,),
+                    ).fetchone() is None
                     digest = payload_hash(lot)
                     db.execute(
                         """INSERT INTO auction_lot_observations(lot_id,seller_login,payload_hash,first_seen_at,last_seen_at,seen_count,payload_json)
@@ -421,10 +426,23 @@ class AuctionModule(BaseModule):
                          lot.get("u"), lot.get("en"), json_dumps(lot.get("st")), json_dumps(lot), now, now),
                     )
                     if seller:
-                        sellers[seller] = str(lot.get("sn") or seller)
+                        seller_name = str(lot.get("sn") or seller)
+                        sellers[seller] = seller_name
+                        if is_new_lot:
+                            new_lot_sellers[seller] = seller_name
 
             with self.step("players"):
-                await self.ctx.core_db.add_players(sellers, self.module_id)
+                # Current listings update the shared player registry, but their
+                # continued presence is not a new activity signal.
+                await self.ctx.core_db.add_players(
+                    sellers, self.module_id, record_activity=False
+                )
+                if new_lot_sellers:
+                    await self.ctx.core_db.record_player_activity(
+                        [(login, now) for login in sorted(new_lot_sellers)],
+                        self.module_id,
+                        kind="interaction",
+                    )
             with self.step("item_samples"):
                 self._record_item_samples(affected_item_ids, now)
             with self.step("enhancement_samples"):
