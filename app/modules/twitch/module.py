@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -15,8 +16,9 @@ from app.core.utils import is_number, utc_now
 TWITCH_LOGIN_RE = re.compile(r"^[a-z0-9_]{1,25}$")
 # Helix принимает не более 100 логинов в Get Users и Get Streams.
 HELIX_LOGIN_BATCH = 100
-# Верхняя граница запросов Get Users за цикл (до 500 новых логинов): первичный разбор реестра
-# растягивается на несколько циклов и не создаёт всплеск запросов.
+# Верхняя граница запросов Get Users за цикл (до 500 логинов): первичный разбор реестра
+# растягивается на несколько циклов и не создаёт всплеск запросов. Очередь распределяется
+# стабильным hash-порядком, чтобы первые циклы не сканировали только начало алфавита.
 USERS_BATCHES_PER_CYCLE = 5
 # Игроки без аккаунта на Twitch перепроверяются редко: ник может появиться позже.
 MISSING_RECHECK_SECONDS = 7 * 24 * 3600
@@ -35,6 +37,11 @@ SKIP_CHANNEL_STATUSES = frozenset({400, 404})
 
 def _ago(seconds: float) -> str:
     return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat(timespec="milliseconds")
+
+
+def _scan_order_key(login: str) -> bytes:
+    """Stable pseudo-random order keeps early scan batches from favoring alphabetic prefixes."""
+    return hashlib.blake2s(login.casefold().encode("utf-8"), digest_size=8).digest()
 
 
 def _clip(value: Any, limit: int) -> str | None:
@@ -140,17 +147,25 @@ class TwitchModule(BaseModule):
     async def _resolve_users(self, twitch) -> None:
         """Get Users: confirm which player logins exist on Twitch and remember their numeric ID."""
         db = self.db.db
-        for _ in range(USERS_BATCHES_PER_CYCLE):
-            rows = db.execute(
-                """SELECT login FROM twitch_channels
-                   WHERE status='pending' OR (status='missing' AND checked_at < ?)
-                   ORDER BY checked_at IS NOT NULL, checked_at, login
-                   LIMIT ?""",
-                (_ago(MISSING_RECHECK_SECONDS), HELIX_LOGIN_BATCH),
-            ).fetchall()
-            batch = [str(row["login"]) for row in rows]
-            if not batch:
-                return
+        rows = db.execute(
+            """SELECT login, status, checked_at FROM twitch_channels
+               WHERE status='pending' OR (status='missing' AND checked_at < ?)""",
+            (_ago(MISSING_RECHECK_SECONDS),),
+        ).fetchall()
+        # Pending logins go first. Previously SQLite ordered them by login, so a cycle that
+        # could process only 500 entries was strongly biased toward the start of the alphabet.
+        # A stable hash spreads the first batches while preserving reproducibility between runs.
+        rows = sorted(
+            rows,
+            key=lambda row: (
+                0 if row["status"] == "pending" else 1,
+                str(row["checked_at"] or ""),
+                _scan_order_key(str(row["login"])),
+            ),
+        )
+        scan_limit = HELIX_LOGIN_BATCH * USERS_BATCHES_PER_CYCLE
+        for offset in range(0, min(len(rows), scan_limit), HELIX_LOGIN_BATCH):
+            batch = [str(row["login"]) for row in rows[offset:offset + HELIX_LOGIN_BATCH]]
             payload = await twitch.get_json("/users", [("login", login) for login in batch])
             found = self._whitelist_users(payload, set(batch))
             now = utc_now()
