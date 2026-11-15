@@ -25,26 +25,40 @@ def _login_or_404(login: str) -> str:
     return normalized
 
 
+def _guild_source_metrics(request: Request, module_id: str, logins: set[str]):
+    """Read one compact per-login metric through its owning module, never by cross-DB JOIN."""
+    source = request.app.state.module_registry.get(module_id)
+    if source is None or not source.enabled:
+        return None
+    try:
+        return source.guild_member_metrics(logins)
+    except Exception as exc:  # noqa: BLE001 - one metric must not hide the ranking
+        log.error("Рейтинг гильдий: источник %s недоступен (%s)", module_id, type(exc).__name__)
+        return None
+
+
+def _guild_followers_total(twitch_metrics, members: list[str], roster_complete: bool | None):
+    """Only report a total when both the roster and every member's Twitch value are known."""
+    if twitch_metrics is None or roster_complete is not True:
+        return None
+    values = []
+    for login in members:
+        followers = twitch_metrics.get(login, {}).get("followers")
+        if followers is None:
+            return None
+        values.append(max(0, int(followers)))
+    return sum(values)
+
+
 def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
-    """Combine compact per-login aggregates through module-owned read interfaces."""
+    """Combine public guild rosters with compact statistics owned by each source module."""
     groups = guild_module.ranking_memberships()
     logins = {login for guild in groups for login in guild["members"]}
     core_activity = request.app.state.core_db.get_activity_windows_for_logins(logins)
-    registry = request.app.state.module_registry
-
-    def source_metrics(module_id: str):
-        source = registry.get(module_id)
-        if source is None or not source.enabled:
-            return None
-        try:
-            return source.guild_member_metrics(logins)
-        except Exception as exc:  # noqa: BLE001 - one metric must not hide the ranking
-            log.error("Рейтинг гильдий: источник %s недоступен (%s)", module_id, type(exc).__name__)
-            return None
-
-    auction_metrics = source_metrics("auction")
-    mine_metrics = source_metrics("mine")
-    chat_metrics = source_metrics("chat")
+    auction_metrics = _guild_source_metrics(request, "auction", logins)
+    mine_metrics = _guild_source_metrics(request, "mine", logins)
+    chat_metrics = _guild_source_metrics(request, "chat", logins)
+    twitch_metrics = _guild_source_metrics(request, "twitch", logins)
 
     def member_sum(metrics, members: list[str], key: str):
         if metrics is None:
@@ -61,19 +75,26 @@ def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
             and (metrics := mine_metrics.get(login))
             and metrics.get("player_level") is not None
         ]
+        official_count = guild.get("member_count")
         items.append({
             "guild_id": guild["guild_id"],
             "name": guild["name"],
             "tag": guild["tag"],
             "guild_level": guild["guild_level"],
             "guild_xp": guild["guild_xp"],
-            "member_count": len(members),
+            "member_count": int(official_count) if official_count is not None else len(members),
+            "known_member_count": len(members),
+            "is_listed": guild["is_listed"],
+            "roster_complete": guild["roster_complete"],
             "activity_windows": sum(core_activity.get(login, 0) for login in members),
             "active_lots": member_sum(auction_metrics, members, "active_lots"),
             "mine_cells": member_sum(mine_metrics, members, "mine_cells"),
             "chat_messages": member_sum(chat_metrics, members, "chat_messages"),
             "total_player_levels": sum(known_levels) if known_levels else None,
             "players_with_level": len(known_levels),
+            "followers_total": _guild_followers_total(
+                twitch_metrics, members, guild["roster_complete"]
+            ),
         })
     return {
         "items": items,
@@ -82,6 +103,7 @@ def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
             "auction": auction_metrics is not None,
             "mine": mine_metrics is not None,
             "chat": chat_metrics is not None,
+            "twitch": twitch_metrics is not None,
         },
     }
 
@@ -130,6 +152,31 @@ async def module_normalized(
     if module_id == "guilds":
         data["ranking"] = _guild_ranking(request, module)
     return data
+
+
+@router.get("/modules/guilds/{guild_id}")
+def guild_detail(request: Request, guild_id: str):
+    """Return a saved public guild card and full known roster, enriched with Twitch totals."""
+    if not guild_id or len(guild_id) > 128:
+        raise HTTPException(404, "Гильдия не найдена")
+    module = _module_or_404(request, "guilds")
+    profile = module.guild_profile(guild_id)
+    if profile is None:
+        raise HTTPException(404, "Гильдия не найдена")
+
+    members = profile["members"]
+    logins = {str(member["login"]).casefold() for member in members}
+    twitch_metrics = _guild_source_metrics(request, "twitch", logins)
+    for member in members:
+        member["followers"] = (
+            twitch_metrics.get(str(member["login"]).casefold(), {}).get("followers")
+            if twitch_metrics is not None else None
+        )
+    profile["followers_total"] = _guild_followers_total(
+        twitch_metrics, list(logins), profile["guild"]["roster_complete"]
+    )
+    profile["sources"] = {"twitch": twitch_metrics is not None}
+    return profile
 
 
 @router.get("/modules/chat/words")
