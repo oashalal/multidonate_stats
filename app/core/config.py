@@ -72,8 +72,6 @@ class Settings:
     mine_interval_seconds: int = _env_int("MINE_INTERVAL_SECONDS", 180)
     arena_interval_seconds: int = _env_int("ARENA_INTERVAL_SECONDS", 60)
     arena_start_fight_id: int = _env_int("ARENA_START_FIGHT_ID", 3250)
-    arena_batch_size: int = _env_int("ARENA_BATCH_SIZE", 20)
-    arena_id_gap_limit: int = _env_int("ARENA_ID_GAP_LIMIT", 10)
     chat_interval_seconds: int = _env_int("CHAT_INTERVAL_SECONDS", 30)
     guilds_interval_seconds: int = _env_int("GUILDS_INTERVAL_SECONDS", 900)
     guilds_detail_batch_size: int = _env_int("GUILDS_DETAIL_BATCH_SIZE", 8)
@@ -119,10 +117,6 @@ class Settings:
             raise ValueError("ARENA_INTERVAL_SECONDS должен быть от 10 до 86400")
         if self.arena_start_fight_id < 1:
             raise ValueError("ARENA_START_FIGHT_ID должен быть >= 1")
-        if self.arena_batch_size < 1 or self.arena_batch_size > 100:
-            raise ValueError("ARENA_BATCH_SIZE должен быть от 1 до 100")
-        if self.arena_id_gap_limit < 0 or self.arena_id_gap_limit > 50:
-            raise ValueError("ARENA_ID_GAP_LIMIT должен быть от 0 до 50")
         if self.chat_interval_seconds < 5:
             raise ValueError("CHAT_INTERVAL_SECONDS должен быть >= 5")
         if self.guilds_interval_seconds < 60 or self.guilds_interval_seconds > 86400:

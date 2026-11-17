@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
@@ -362,9 +363,8 @@ class ArenaModule(BaseModule):
     def __init__(self, ctx: ModuleContext):
         super().__init__(ctx)
         self.interval_seconds = settings.arena_interval_seconds
-        self.batch_size = settings.arena_batch_size
-        self.gap_limit = settings.arena_id_gap_limit
         self.start_fight_id = settings.arena_start_fight_id
+        self._scan_lock = asyncio.Lock()
 
     async def on_initialize(self) -> None:
         db = self.db.db
@@ -522,8 +522,6 @@ class ArenaModule(BaseModule):
             db.execute("ALTER TABLE arena_participants ADD COLUMN starting_hp REAL")
         if self.meta_get("scan_cursor") is None:
             self.meta_set("scan_cursor", str(max(1, self.start_fight_id)))
-        if self.meta_get("bootstrap_complete") is None:
-            self.meta_set("bootstrap_complete", "0")
         db.commit()
 
     def player_logins(self, payload: Any) -> set[str]:
@@ -549,6 +547,22 @@ class ArenaModule(BaseModule):
         except GameApiNotFound:
             return None
         return normalize_fight(raw, requested_id=fight_id)
+
+    def debug_scan_state(self) -> dict[str, Any]:
+        cursor_raw = self.meta_get("scan_cursor")
+        cursor = _integer(int(cursor_raw), 1) if cursor_raw and cursor_raw.isdigit() else None
+        return {
+            "next_fight_id": cursor or max(1, self.start_fight_id),
+            "last_scan_at": self.meta_get("last_scan_at"),
+        }
+
+    async def set_scan_cursor(self, fight_id: int) -> dict[str, Any]:
+        if isinstance(fight_id, bool) or not isinstance(fight_id, int) or not 1 <= fight_id <= 2_147_483_647:
+            raise ValueError("ID боя должен быть целым числом от 1 до 2147483647")
+        async with self._scan_lock:
+            self.meta_set("scan_cursor", str(fight_id))
+            self.db.db.commit()
+        return self.debug_scan_state()
 
     def _insert_fight(self, fight: dict[str, Any]) -> tuple[bool, dict[str, str]]:
         db = self.db.db
@@ -832,70 +846,48 @@ class ArenaModule(BaseModule):
         return True, display_names
 
     async def collect_once(self) -> None:
-        db = self.db.db
-        cursor_raw = self.meta_get("scan_cursor")
-        cursor = max(1, _integer(int(cursor_raw), 1) if cursor_raw and cursor_raw.isdigit() else self.start_fight_id)
-        bootstrap_complete = self.meta_get("bootstrap_complete") == "1"
-        attempts = 0
-        inserted = 0
-        discovered_players: dict[str, str] = {}
+        async with self._scan_lock:
+            db = self.db.db
+            cursor = self.debug_scan_state()["next_fight_id"]
+            attempts = 0
+            inserted = 0
 
-        while attempts < self.batch_size:
-            if not bootstrap_complete:
+            while True:
                 fight = await self._fetch_fight(cursor)
                 attempts += 1
                 if fight is None:
-                    cursor += 1
-                    continue
+                    # Missing/not-yet-created fight: keep this ID for the next cycle.
+                    self.log.debug("arena scan waiting at fight_id=%s", cursor)
+                    break
+
                 db.execute("BEGIN")
                 try:
-                    is_new, names = self._insert_fight(fight)
+                    is_new, _ = self._insert_fight(fight)
                     db.commit()
                 except Exception:
                     db.rollback()
                     raise
+
+                # Also rebuild names for already stored fights so a failed core-registry
+                # update can be retried without inserting or counting the fight twice.
+                fight_names = {
+                    hero["login"]: hero.get("name") or hero["login"]
+                    for side in SIDES
+                    for hero in fight["teams"].get(side, [])
+                    if isinstance(hero, dict) and hero.get("login")
+                }
+                if fight_names:
+                    await self.ctx.core_db.add_players(fight_names, self.module_id)
+
                 if is_new:
                     inserted += 1
-                    discovered_players.update(names)
                 cursor = fight["id"] + 1
-                bootstrap_complete = True
-                continue
-
-            found: tuple[int, dict[str, Any]] | None = None
-            for offset in range(self.gap_limit + 1):
-                if attempts >= self.batch_size:
-                    break
-                candidate = cursor + offset
-                fight = await self._fetch_fight(candidate)
-                attempts += 1
-                if fight is not None:
-                    found = (candidate, fight)
-                    break
-            if found is None:
-                # Keep the cursor at the first miss and retry it next cycle. A short
-                # look-ahead tolerates occasional holes without walking forever past the head.
-                break
-
-            found_id, fight = found
-            db.execute("BEGIN")
-            try:
-                is_new, names = self._insert_fight(fight)
+                self.meta_set("scan_cursor", str(cursor))
                 db.commit()
-            except Exception:
-                db.rollback()
-                raise
-            if is_new:
-                inserted += 1
-                discovered_players.update(names)
-            cursor = found_id + 1
 
-        self.meta_set("scan_cursor", str(cursor))
-        self.meta_set("bootstrap_complete", "1" if bootstrap_complete else "0")
-        self.meta_set("last_scan_at", utc_now())
-        db.commit()
-        if discovered_players:
-            await self.ctx.core_db.add_players(discovered_players, self.module_id)
-        self.log.debug("arena scan attempts=%s inserted=%s cursor=%s", attempts, inserted, cursor)
+            self.meta_set("last_scan_at", utc_now())
+            db.commit()
+            self.log.debug("arena scan attempts=%s inserted=%s cursor=%s", attempts, inserted, cursor)
 
     async def summary(self) -> dict[str, Any]:
         base = await super().summary()
@@ -987,7 +979,6 @@ class ArenaModule(BaseModule):
             "first_fight_id": count["first_fight_id"],
             "latest_fight_id": count["latest_fight_id"],
             "next_fight_id": int(cursor_raw) if cursor_raw and cursor_raw.isdigit() else self.start_fight_id,
-            "bootstrap_complete": self.meta_get("bootstrap_complete") == "1",
             "last_scan_at": self.meta_get("last_scan_at"),
         }
         total_fights = int(count["fights"] or 0)

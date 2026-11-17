@@ -33,6 +33,10 @@ class LoginPayload(BaseModel):
     password: str = Field(min_length=1, max_length=512)
 
 
+class ArenaScanCursorPayload(BaseModel):
+    fight_id: int = Field(ge=1, le=2_147_483_647)
+
+
 class DebugSessionStore:
     """Ephemeral server-side sessions; only a SHA-256 token digest is retained."""
 
@@ -132,6 +136,13 @@ def _require_session(request: Request) -> None:
         raise HTTPException(status_code=404, detail="Not found")
     if not _session_is_valid(request):
         raise HTTPException(status_code=401, detail="Требуется пароль debug-панели")
+
+
+def _arena_module(request: Request):
+    module = request.app.state.module_registry.get("arena")
+    if module is None or not callable(getattr(module, "debug_scan_state", None)) or not callable(getattr(module, "set_scan_cursor", None)):
+        raise HTTPException(status_code=404, detail="Модуль арены недоступен")
+    return module
 
 
 def _no_store(response: Response) -> Response:
@@ -251,6 +262,20 @@ async def debug_logout(request: Request):
     response = JSONResponse({"ok": True})
     response.delete_cookie(key=SESSION_COOKIE, path="/", httponly=True, samesite="strict")
     return _no_store(response)
+
+
+@router.get("/api/debug/arena")
+async def debug_arena_scan_state(request: Request):
+    _require_session(request)
+    return _no_store(JSONResponse(_arena_module(request).debug_scan_state()))
+
+
+@router.post("/api/debug/arena/cursor")
+async def debug_set_arena_scan_cursor(payload: ArenaScanCursorPayload, request: Request):
+    _require_session(request)
+    module = _arena_module(request)
+    state = await module.set_scan_cursor(payload.fight_id)
+    return _no_store(JSONResponse(state))
 
 
 @router.get("/api/debug/overview")

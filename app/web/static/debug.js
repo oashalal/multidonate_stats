@@ -23,6 +23,24 @@
       return `<article class="module-card"><div class="module-card-head"><h3>${escapeHtml(module.name || module.id)}</h3><span class="status ${status[1]}">${status[0]}</span></div><p>${escapeHtml(module.description || "")}</p><div class="meta-grid"><div>Последний успех<b>${escapeHtml(date(module.last_success_at))}</b></div><div>Текущий статус цикла<b>${escapeHtml(module.last_run?.status || "ожидание")}</b></div><div>Последний запуск<b>${escapeHtml(date(module.last_run?.started_at))}</b></div><div>Интервал<b>${module.interval_seconds ? `${number(module.interval_seconds)} сек.` : "—"}</b></div><div>Длительность цикла<b>${module.last_run_duration_ms == null ? "—" : `${number(module.last_run_duration_ms)} мс`}</b></div><div>Последняя ошибка<b>${escapeHtml(module.last_error || "нет")}</b></div><div>Файл БД<b>${escapeHtml(db ? bytes(db.size_bytes) : "не открыт")}</b></div><div>Таблиц<b>${db ? number(db.table_count) : "—"}</b></div></div></article>`;
     }).join("") || '<div class="empty">Модули не зарегистрированы.</div>';
   }
+  async function loadArenaCursor() {
+    try {
+      const data = await api("/api/debug/arena");
+      const nextId = Number(data.next_fight_id);
+      $("#arena-control").hidden = false;
+      $("#arena-cursor-current").textContent = `Следующий ID: ${number(nextId)}`;
+      const input = $("#arena-cursor-input");
+      if (document.activeElement !== input) input.value = String(nextId);
+      const lastScan = data.last_scan_at ? `Последняя проверка: ${date(data.last_scan_at)}.` : "Проверок ещё не было.";
+      $("#arena-cursor-status").textContent = `${lastScan} Проверка идёт подряд до первого отсутствующего боя или ошибки.`;
+    } catch (error) {
+      if (error.status === 404) {
+        $("#arena-control").hidden = true;
+      } else {
+        $("#arena-cursor-status").textContent = `Не удалось загрузить состояние арены: ${error.message}`;
+      }
+    }
+  }
   function renderDatabases(data) {
     const rows = [["Общая база",data.core],...(data.modules || []).map(module => [module.name || module.id,module.database])];
     $("#databases").innerHTML = `<div class="table-wrap"><table><thead><tr><th>База</th><th>Размер файлов</th><th>Логический размер</th><th>Таблицы</th><th>Файлы</th></tr></thead><tbody>${rows.map(([name,db]) => `<tr><td>${escapeHtml(name)}</td><td>${escapeHtml(bytes(db?.size_bytes))}</td><td>${escapeHtml(bytes(db?.logical_size_bytes))}</td><td>${escapeHtml((db?.tables || []).join(", ") || "—")}</td><td>${escapeHtml((db?.files || []).map(file => `${file.name} (${bytes(file.size_bytes)})`).join("; ") || "нет")}</td></tr>`).join("")}</tbody></table></div>`;
@@ -218,9 +236,34 @@
     try { const data = await api("/api/debug/overview"); renderServer(data.server); renderModules(data.modules || []); renderDatabases(data.databases || {}); renderRequests(data.requests || {}); renderPerformance(data.performance || {}); $("#updated").textContent = `Обновлено: ${date(data.generated_at)}`; $("#load-error").textContent = ""; return true; }
     catch (error) { if (error.status === 401 || error.status === 404) showLogin(); else $("#load-error").textContent = error.message; return false; }
   }
-  async function startDashboard() { showDashboard(); const ok = await loadOverview(); if (!ok) return; await loadLogs(); clearInterval(state.timer); state.timer = setInterval(async () => { await loadOverview(); if (!$("#tab-logs").hidden) await loadLogs(); },10000); }
+  async function startDashboard() { showDashboard(); const ok = await loadOverview(); if (!ok) return; await loadLogs(); await loadArenaCursor(); clearInterval(state.timer); state.timer = setInterval(async () => { await loadOverview(); await loadArenaCursor(); if (!$("#tab-logs").hidden) await loadLogs(); },10000); }
+  $("#arena-cursor-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const input = $("#arena-cursor-input");
+    const fightId = Number(input.value);
+    const status = $("#arena-cursor-status");
+    if (!Number.isSafeInteger(fightId) || fightId < 1 || fightId > 2147483647) {
+      status.textContent = "Введите целый ID от 1 до 2147483647.";
+      return;
+    }
+    const button = $("#arena-cursor-submit");
+    button.disabled = true;
+    try {
+      const data = await api("/api/debug/arena/cursor", {
+        method: "POST",
+        body: JSON.stringify({fight_id: fightId}),
+      });
+      input.value = String(data.next_fight_id);
+      $("#arena-cursor-current").textContent = `Следующий ID: ${number(data.next_fight_id)}`;
+      status.textContent = `Позиция сохранена. Следующий цикл начнётся с ID ${number(data.next_fight_id)}.`;
+    } catch (error) {
+      status.textContent = `Не удалось изменить ID: ${error.message}`;
+    } finally {
+      button.disabled = false;
+    }
+  });
   $("#login-form").addEventListener("submit",async event => { event.preventDefault(); $("#login-error").textContent = ""; try { await api("/api/debug/login",{method:"POST",body:JSON.stringify({password:$("#password").value})}); $("#password").value = ""; await startDashboard(); } catch(error) { $("#login-error").textContent = error.message; } });
-  $("#refresh").addEventListener("click",async () => { await loadOverview(); if (!$("#tab-logs").hidden) await loadLogs(); });
+  $("#refresh").addEventListener("click",async () => { await loadOverview(); await loadArenaCursor(); if (!$("#tab-logs").hidden) await loadLogs(); });
   $("#logs-refresh").addEventListener("click",loadLogs);
   $("#logout").addEventListener("click",async () => { await api("/api/debug/logout",{method:"POST"}).catch(() => {}); showLogin(); });
   document.querySelectorAll("[data-tab]").forEach(button => button.addEventListener("click",() => { document.querySelectorAll("[data-tab]").forEach(item => item.classList.toggle("active",item === button)); document.querySelectorAll(".tab-panel").forEach(panel => {panel.hidden = panel.id !== `tab-${button.dataset.tab}`;}); if (button.dataset.tab === "logs") loadLogs(); }));
