@@ -32,7 +32,7 @@
       const input = $("#arena-cursor-input");
       if (document.activeElement !== input) input.value = String(nextId);
       const lastScan = data.last_scan_at ? `Последняя проверка: ${date(data.last_scan_at)}.` : "Проверок ещё не было.";
-      $("#arena-cursor-status").textContent = `${lastScan} За цикл проверяется не более ${number(data.batch_size)} ID.`;
+      $("#arena-cursor-status").textContent = `${lastScan} Проверка идёт подряд до первого отсутствующего боя или ошибки.`;
     } catch (error) {
       if (error.status === 404) {
         $("#arena-control").hidden = true;

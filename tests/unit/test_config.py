@@ -73,8 +73,7 @@ class DebugSettingsTests(unittest.TestCase):
         base = dict(game_lsid="x", game_channel="c")
         for field, bad in (
             ("arena_interval_seconds", 9), ("arena_interval_seconds", 86401),
-            ("arena_start_fight_id", 0), ("arena_batch_size", 0),
-            ("arena_batch_size", 101),
+            ("arena_start_fight_id", 0),
         ):
             with self.subTest(field=field, value=bad):
                 with self.assertRaises(ValueError):
@@ -82,11 +81,9 @@ class DebugSettingsTests(unittest.TestCase):
         config = Settings(
             **base, game_origin="https://legiongame.gg",
             arena_interval_seconds=60, arena_start_fight_id=3250,
-            arena_batch_size=20,
         )
         self.assertEqual(config.game_origin, "https://legiongame.gg")
         self.assertEqual(config.arena_start_fight_id, 3250)
-        self.assertEqual(config.arena_batch_size, 20)
 
     def test_arena_is_in_the_default_module_list(self):
         import os

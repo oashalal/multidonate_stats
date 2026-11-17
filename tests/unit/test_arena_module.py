@@ -115,7 +115,6 @@ class ArenaModuleTests(unittest.TestCase):
         config = {
             "arena_interval_seconds": 60,
             "arena_start_fight_id": 3275,
-            "arena_batch_size": 20,
         }
         config.update(overrides)
         ctx = ModuleContext(api=api, core_db=self.core, data_dir=self.root / "modules")
@@ -211,7 +210,7 @@ class ArenaModuleTests(unittest.TestCase):
     def test_collector_scans_sequentially_and_retries_the_first_missing_id(self):
         async def run():
             api = FakeApi({3276: fight_payload(3276)})
-            module = await self.make_module(api, arena_start_fight_id=3275, arena_batch_size=10)
+            module = await self.make_module(api, arena_start_fight_id=3275)
 
             # ID 3275 is not ready, so the existing 3276 must not be skipped.
             await module.collect_once()
@@ -243,6 +242,26 @@ class ArenaModuleTests(unittest.TestCase):
             count = module.db.db.execute("SELECT COUNT(*) AS n FROM arena_fights").fetchone()
             self.assertEqual(count["n"], 3)
             self.assertTrue(all(path == "/api/arena/fight" for path, _ in api.calls))
+
+        asyncio.run(run())
+
+    def test_collector_checks_all_sequential_ids_in_one_cycle_until_first_missing_id(self):
+        async def run():
+            start_id = 3275
+            last_available_id = 3304  # 30 fights, deliberately more than the old batch cap.
+            api = FakeApi({
+                fight_id: fight_payload(fight_id)
+                for fight_id in range(start_id, last_available_id + 1)
+            })
+            module = await self.make_module(api, arena_start_fight_id=start_id)
+
+            await module.collect_once()
+
+            requested_ids = [params["id"] for _, params in api.calls]
+            self.assertEqual(requested_ids, list(range(start_id, last_available_id + 2)))
+            self.assertEqual(module.meta_get("scan_cursor"), str(last_available_id + 1))
+            count = module.db.db.execute("SELECT COUNT(*) AS n FROM arena_fights").fetchone()
+            self.assertEqual(count["n"], last_available_id - start_id + 1)
 
         asyncio.run(run())
 

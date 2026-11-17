@@ -363,7 +363,6 @@ class ArenaModule(BaseModule):
     def __init__(self, ctx: ModuleContext):
         super().__init__(ctx)
         self.interval_seconds = settings.arena_interval_seconds
-        self.batch_size = settings.arena_batch_size
         self.start_fight_id = settings.arena_start_fight_id
         self._scan_lock = asyncio.Lock()
 
@@ -555,7 +554,6 @@ class ArenaModule(BaseModule):
         return {
             "next_fight_id": cursor or max(1, self.start_fight_id),
             "last_scan_at": self.meta_get("last_scan_at"),
-            "batch_size": self.batch_size,
         }
 
     async def set_scan_cursor(self, fight_id: int) -> dict[str, Any]:
@@ -854,7 +852,7 @@ class ArenaModule(BaseModule):
             attempts = 0
             inserted = 0
 
-            while attempts < self.batch_size:
+            while True:
                 fight = await self._fetch_fight(cursor)
                 attempts += 1
                 if fight is None:

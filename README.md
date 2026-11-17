@@ -134,7 +134,6 @@ Read-only сборщик и веб-интерфейс общей статист�
 | MINE_INTERVAL_SECONDS | 180 |
 | ARENA_INTERVAL_SECONDS | 60 — опрос новых боёв |
 | ARENA_START_FIGHT_ID | 3250 — начальный ID для первичного сбора; настройте под доступное окно истории |
-| ARENA_BATCH_SIZE | 20 — максимум ID за цикл; допустимо 1–100 |
 | CHAT_INTERVAL_SECONDS | 30 |
 | GUILDS_INTERVAL_SECONDS | 900; допустимо 60–86400 |
 | GUILDS_DETAIL_BATCH_SIZE | 8 карточек за цикл; допустимо 1–20 |
