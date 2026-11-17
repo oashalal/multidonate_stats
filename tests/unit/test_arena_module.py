@@ -83,12 +83,15 @@ def fight_payload(fight_id: int = 3275) -> dict:
 class FakeApi:
     def __init__(self, responses: dict[int, dict] | None = None):
         self.responses = responses or {}
+        self.errors: dict[int, Exception] = {}
         self.calls: list[tuple[str, dict]] = []
 
     async def get_json(self, path: str, params: dict | None = None):
         params = dict(params or {})
         self.calls.append((path, params))
         fight_id = int(params["id"])
+        if fight_id in self.errors:
+            raise self.errors[fight_id]
         if fight_id not in self.responses:
             raise GameApiNotFound(f"{path}: HTTP 404")
         return self.responses[fight_id]
@@ -113,7 +116,6 @@ class ArenaModuleTests(unittest.TestCase):
             "arena_interval_seconds": 60,
             "arena_start_fight_id": 3275,
             "arena_batch_size": 20,
-            "arena_id_gap_limit": 10,
         }
         config.update(overrides)
         ctx = ModuleContext(api=api, core_db=self.core, data_dir=self.root / "modules")
@@ -206,37 +208,55 @@ class ArenaModuleTests(unittest.TestCase):
 
         asyncio.run(run())
 
-    def test_collector_bootstraps_from_configured_id_and_keeps_local_history(self):
+    def test_collector_scans_sequentially_and_retries_the_first_missing_id(self):
         async def run():
             api = FakeApi({3276: fight_payload(3276)})
-            module = await self.make_module(
-                api,
-                arena_start_fight_id=3275,
-                arena_batch_size=10,
-                arena_id_gap_limit=1,
-            )
+            module = await self.make_module(api, arena_start_fight_id=3275, arena_batch_size=10)
+
+            # ID 3275 is not ready, so the existing 3276 must not be skipped.
             await module.collect_once()
-            self.assertEqual(module.meta_get("bootstrap_complete"), "1")
+            self.assertEqual([params["id"] for _, params in api.calls], [3275])
+            self.assertEqual(module.meta_get("scan_cursor"), "3275")
+            count = module.db.db.execute("SELECT COUNT(*) AS n FROM arena_fights").fetchone()
+            self.assertEqual(count["n"], 0)
+
+            # Once 3275 becomes available, the collector processes 3275 then 3276.
+            api.responses[3275] = fight_payload(3275)
+            await module.collect_once()
+            self.assertEqual([params["id"] for _, params in api.calls], [3275, 3275, 3276, 3277])
             self.assertEqual(module.meta_get("scan_cursor"), "3277")
-            ids = [params["id"] for path, params in api.calls]
-            self.assertEqual(ids[:2], [3275, 3276])
-            self.assertTrue(all(path == "/api/arena/fight" for path, _ in api.calls))
-            row = module.db.db.execute(
-                "SELECT COUNT(*) AS n FROM arena_fights"
-            ).fetchone()
-            self.assertEqual(row["n"], 1)
+            count = module.db.db.execute("SELECT COUNT(*) AS n FROM arena_fights").fetchone()
+            self.assertEqual(count["n"], 2)
             self.assertIsNotNone(await self.core.get_player("alice"))
 
-            # A later fight is picked up from the persistent cursor.
+            # A transient request error at 3277 also leaves the cursor unchanged.
+            api.errors[3277] = RuntimeError("temporary transport failure")
+            with self.assertRaises(RuntimeError):
+                await module.collect_once()
+            self.assertEqual(module.meta_get("scan_cursor"), "3277")
+
+            # Retry 3277 after the transient error, without advancing over it.
+            del api.errors[3277]
             api.responses[3277] = fight_payload(3277)
             await module.collect_once()
-            row = module.db.db.execute(
-                "SELECT COUNT(*) AS n FROM arena_fights"
-            ).fetchone()
-            self.assertEqual(row["n"], 2)
             self.assertEqual(module.meta_get("scan_cursor"), "3278")
+            count = module.db.db.execute("SELECT COUNT(*) AS n FROM arena_fights").fetchone()
+            self.assertEqual(count["n"], 3)
+            self.assertTrue(all(path == "/api/arena/fight" for path, _ in api.calls))
 
         asyncio.run(run())
+
+    def test_debug_cursor_can_be_changed_and_persisted(self):
+        async def run():
+            module = await self.make_module(FakeApi())
+            state = await module.set_scan_cursor(4100)
+            self.assertEqual(state["next_fight_id"], 4100)
+            self.assertEqual(module.meta_get("scan_cursor"), "4100")
+            await module.collect_once()
+            self.assertEqual(module.meta_get("scan_cursor"), "4100")
+
+        asyncio.run(run())
+
 
 
 if __name__ == "__main__":
