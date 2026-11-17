@@ -24,13 +24,25 @@ class PlayerActivityTests(unittest.TestCase):
         asyncio.run(self.core.add_players(
             {"alice": "Alice", "bob": "Bob"}, "auction"
         ))
+        # Pin both recent events inside the same completed 30-minute bucket.
+        # Using now-5m and now-2m directly can straddle a half-hour boundary,
+        # making this expected count depend on the wall-clock minute at test time.
+        current_bucket_start = now.replace(
+            minute=(now.minute // 30) * 30, second=0, microsecond=0
+        )
+        recent_chat_at = current_bucket_start - timedelta(minutes=5)
+        recent_auction_at = current_bucket_start - timedelta(minutes=2)
+        self.assertEqual(
+            self.core._activity_bucket(recent_chat_at.isoformat()),
+            self.core._activity_bucket(recent_auction_at.isoformat()),
+        )
         asyncio.run(self.core.record_player_activity([
             ("alice", (now - timedelta(days=3)).isoformat(timespec="milliseconds")),
-            ("alice", (now - timedelta(minutes=5)).isoformat(timespec="milliseconds")),
+            ("alice", recent_chat_at.isoformat(timespec="milliseconds")),
         ], "chat", kind="interaction"))
-        # A new listing is an interaction. It shares the latest half-hour with chat.
+        # A new listing is an interaction in the same known activity bucket.
         asyncio.run(self.core.record_player_activity([
-            ("alice", (now - timedelta(minutes=2)).isoformat(timespec="milliseconds")),
+            ("alice", recent_auction_at.isoformat(timespec="milliseconds")),
         ], "auction", kind="interaction"))
 
         weekly = self.core.get_activity_windows_for_logins(
