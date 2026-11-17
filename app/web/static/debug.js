@@ -236,7 +236,7 @@
     try { const data = await api("/api/debug/overview"); renderServer(data.server); renderModules(data.modules || []); renderDatabases(data.databases || {}); renderRequests(data.requests || {}); renderPerformance(data.performance || {}); $("#updated").textContent = `Обновлено: ${date(data.generated_at)}`; $("#load-error").textContent = ""; return true; }
     catch (error) { if (error.status === 401 || error.status === 404) showLogin(); else $("#load-error").textContent = error.message; return false; }
   }
-  async function startDashboard() { showDashboard(); const ok = await loadOverview(); if (!ok) return; await loadLogs(); await loadArenaCursor(); clearInterval(state.timer); state.timer = setInterval(async () => { await loadOverview(); await loadArenaCursor(); if (!$("#tab-logs").hidden) await loadLogs(); },10000); }
+  async function startDashboard() { showDashboard(); await loadArenaCursor(); const ok = await loadOverview(); if (!ok) return; await loadLogs(); clearInterval(state.timer); state.timer = setInterval(async () => { await loadOverview(); await loadArenaCursor(); if (!$("#tab-logs").hidden) await loadLogs(); },10000); }
   $("#arena-cursor-form").addEventListener("submit", async event => {
     event.preventDefault();
     const input = $("#arena-cursor-input");

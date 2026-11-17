@@ -265,6 +265,39 @@ class ArenaModuleTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_manual_cursor_update_can_take_effect_between_fights_in_one_scan(self):
+        async def run():
+            class BlockingApi(FakeApi):
+                def __init__(self):
+                    super().__init__({3275: fight_payload(3275)})
+                    self.started = asyncio.Event()
+                    self.release = asyncio.Event()
+
+                async def get_json(self, path: str, params: dict | None = None):
+                    if int((params or {})["id"]) == 3275:
+                        self.started.set()
+                        await self.release.wait()
+                    return await super().get_json(path, params)
+
+            api = BlockingApi()
+            module = await self.make_module(api, arena_start_fight_id=3275)
+            scan_task = asyncio.create_task(module.collect_once())
+            await asyncio.wait_for(api.started.wait(), timeout=1)
+
+            update_task = asyncio.create_task(module.set_scan_cursor(9000))
+            await asyncio.sleep(0)
+            self.assertFalse(update_task.done(), "cursor update must wait for the in-flight fight")
+
+            api.release.set()
+            updated = await asyncio.wait_for(update_task, timeout=1)
+            await asyncio.wait_for(scan_task, timeout=1)
+
+            self.assertEqual(updated["next_fight_id"], 9000)
+            self.assertEqual(module.meta_get("scan_cursor"), "9000")
+            self.assertEqual([params["id"] for _, params in api.calls], [3275, 9000])
+
+        asyncio.run(run())
+
     def test_debug_cursor_can_be_changed_and_persisted(self):
         async def run():
             module = await self.make_module(FakeApi())
