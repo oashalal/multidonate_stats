@@ -37,12 +37,34 @@ class FakeModule:
                 "enabled": self.enabled, "last_success_at": self.last_success_at, "has_issue": False}
 
 
+class FakeArenaModule:
+    module_id = "arena"
+
+    def __init__(self):
+        self.next_fight_id = 3250
+
+    def debug_scan_state(self):
+        return {"next_fight_id": self.next_fight_id, "last_scan_at": None, "batch_size": 20}
+
+    async def set_scan_cursor(self, fight_id: int):
+        self.next_fight_id = fight_id
+        return self.debug_scan_state()
+
+
 class FakeRegistry:
-    def __init__(self, module):
+    def __init__(self, module, arena=None):
         self.module = module
+        self.arena = arena
 
     def all(self):
         return [self.module]
+
+    def get(self, module_id):
+        if module_id == self.module.module_id:
+            return self.module
+        if self.arena and module_id == self.arena.module_id:
+            return self.arena
+        return None
 
 
 class DebugApiTests(unittest.TestCase):
@@ -64,9 +86,10 @@ class DebugApiTests(unittest.TestCase):
         )
         self.core_connection.commit()
         self.module = FakeModule(self.root / "fake.sqlite3")
+        self.arena = FakeArenaModule()
         self.app = FastAPI()
         self.app.include_router(debug.router)
-        self.app.state.module_registry = FakeRegistry(self.module)
+        self.app.state.module_registry = FakeRegistry(self.module, self.arena)
         self.app.state.core_db = SimpleNamespace(path=self.core_path, db=self.core_connection)
         self.app.state.started_at = "2026-11-11T10:00:00+00:00"
         self.app.state.request_metrics = RequestMetrics()
@@ -140,6 +163,24 @@ class DebugApiTests(unittest.TestCase):
         logout = self.client.post("/api/debug/logout")
         self.assertEqual(logout.status_code, 200)
         self.assertEqual(self.client.get("/api/debug/overview").status_code, 401)
+
+    def test_arena_scan_cursor_requires_debug_session_and_can_be_changed(self):
+        self.assertEqual(self.client.get("/api/debug/arena").status_code, 401)
+
+        login = self.client.post("/api/debug/login", json={"password": "correct horse battery"})
+        self.assertEqual(login.status_code, 200)
+
+        current = self.client.get("/api/debug/arena")
+        self.assertEqual(current.status_code, 200)
+        self.assertEqual(current.json()["next_fight_id"], 3250)
+
+        updated = self.client.post("/api/debug/arena/cursor", json={"fight_id": 4100})
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()["next_fight_id"], 4100)
+        self.assertEqual(self.client.get("/api/debug/arena").json()["next_fight_id"], 4100)
+
+        invalid = self.client.post("/api/debug/arena/cursor", json={"fight_id": 0})
+        self.assertEqual(invalid.status_code, 422)
 
     def test_login_attempts_are_rate_limited(self):
         for _ in range(debug.LOGIN_MAX_ATTEMPTS):

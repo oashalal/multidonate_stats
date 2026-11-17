@@ -22,7 +22,25 @@
       <div id="load-error" class="error" role="alert"></div>
       <section class="cards" id="server-cards"></section>
       <nav class="tabs" aria-label="Разделы диагностики"><button class="tab active" data-tab="modules">Модули</button><button class="tab" data-tab="databases">Базы данных</button><button class="tab" data-tab="requests">Запросы</button><button class="tab" data-tab="performance">Производительность</button><button class="tab" data-tab="logs">Логи</button></nav>
-      <section id="tab-modules" class="panel tab-panel"><div class="section-head"><h2>Работа модулей</h2><span>Состояние коллектора</span></div><div id="modules" class="module-grid"></div></section>
+      <section id="tab-modules" class="panel tab-panel">
+        <div class="arena-control" id="arena-control">
+          <div class="section-head">
+            <h2>Сборщик арены</h2>
+            <span id="arena-cursor-current">Следующий ID: —</span>
+          </div>
+          <form id="arena-cursor-form" class="arena-cursor-form">
+            <label for="arena-cursor-input">Следующий ID боя для проверки</label>
+            <div class="arena-cursor-fields">
+              <input id="arena-cursor-input" type="number" min="1" max="2147483647" step="1" required inputmode="numeric">
+              <button id="arena-cursor-submit" type="submit">Установить ID</button>
+            </div>
+          </form>
+          <p id="arena-cursor-status" class="metric-description" role="status" aria-live="polite">Загрузка состояния…</p>
+          <p class="metric-description">Бои запрашиваются строго по возрастанию ID. При первой ошибке или отсутствии боя сбор останавливается и повторяет тот же ID в следующем цикле.</p>
+        </div>
+        <div class="section-head"><h2>Работа модулей</h2><span>Состояние коллектора</span></div>
+        <div id="modules" class="module-grid"></div>
+      </section>
       <section id="tab-databases" class="panel tab-panel" hidden><div class="section-head"><h2>Базы данных</h2><span>Размер файлов SQLite, включая WAL/SHM</span></div><div id="databases"></div></section>
       <section id="tab-requests" class="panel tab-panel" hidden>
         <div class="section-head"><h2>HTTP-запросы к сайту</h2><span>Счётчики текущего процесса; debug-запросы исключены</span></div>
