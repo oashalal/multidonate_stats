@@ -69,6 +69,34 @@ class DebugSettingsTests(unittest.TestCase):
             os.environ.pop("ENABLED_MODULES", None)
             self.assertIn("twitch", Settings(game_lsid="x", game_channel="c").enabled_modules)
 
+    def test_arena_settings_and_default_module_are_configurable(self):
+        base = dict(game_lsid="x", game_channel="c")
+        for field, bad in (
+            ("arena_interval_seconds", 9), ("arena_interval_seconds", 86401),
+            ("arena_start_fight_id", 0), ("arena_batch_size", 0),
+            ("arena_batch_size", 101), ("arena_id_gap_limit", -1),
+            ("arena_id_gap_limit", 51),
+        ):
+            with self.subTest(field=field, value=bad):
+                with self.assertRaises(ValueError):
+                    Settings(**base, **{field: bad})
+        config = Settings(
+            **base, game_origin="https://legiongame.gg",
+            arena_interval_seconds=60, arena_start_fight_id=3250,
+            arena_batch_size=20, arena_id_gap_limit=10,
+        )
+        self.assertEqual(config.game_origin, "https://legiongame.gg")
+        self.assertEqual(config.arena_start_fight_id, 3250)
+        self.assertEqual(config.arena_batch_size, 20)
+        self.assertEqual(config.arena_id_gap_limit, 10)
+
+    def test_arena_is_in_the_default_module_list(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ):
+            os.environ.pop("ENABLED_MODULES", None)
+            self.assertIn("arena", Settings(game_lsid="x", game_channel="c").enabled_modules)
+
     def test_boolean_environment_parser_accepts_explicit_values(self):
         self.assertTrue(_env_bool_from_value("yes"))
         self.assertFalse(_env_bool_from_value("off"))

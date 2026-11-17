@@ -631,3 +631,14 @@ a.twitch-chip:hover { background: rgba(145,70,255,.28); }
   .guild-detail-dialog-content { max-height: calc(92vh - 64px); padding: 14px; }
   .guild-detail-dialog-head h2 { font-size: 17px; }
 }
+
+/* Arena fight archive */
+.arena-fights-list { display: grid; gap: 10px; margin-top: 18px; }
+.arena-fight-card { margin: 0; }
+.arena-fight-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.arena-fight-sides h3 { margin: 0 0 8px; font-size: 12px; }
+.arena-fighter-line { padding: 7px 0; border-top: 1px solid var(--border); font-size: 11px; overflow-wrap: anywhere; }
+.arena-fighter-line .muted { display: inline; font-size: 10px; }
+@media (max-width: 640px) {
+  .arena-fight-sides { grid-template-columns: 1fr; gap: 10px; }
+}

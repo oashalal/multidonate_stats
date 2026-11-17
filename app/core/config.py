@@ -55,7 +55,7 @@ def clean_token(value: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    game_origin: str = os.getenv("GAME_ORIGIN", "https://play.multidonate.ru").rstrip("/")
+    game_origin: str = os.getenv("GAME_ORIGIN", "https://legiongame.gg").rstrip("/")
     game_channel: str = os.getenv("GAME_CHANNEL", "").strip().lower()
     game_lsid: str = field(default_factory=lambda: os.getenv("GAME_LSID", "").strip(), repr=False)
     enabled_modules: set[str] | None = None
@@ -70,7 +70,10 @@ class Settings:
     auction_interval_seconds: int = _env_int("AUCTION_INTERVAL_SECONDS", 120)
     city_interval_seconds: int = _env_int("CITY_INTERVAL_SECONDS", 300)
     mine_interval_seconds: int = _env_int("MINE_INTERVAL_SECONDS", 180)
-    arena_interval_seconds: int = _env_int("ARENA_INTERVAL_SECONDS", 300)
+    arena_interval_seconds: int = _env_int("ARENA_INTERVAL_SECONDS", 60)
+    arena_start_fight_id: int = _env_int("ARENA_START_FIGHT_ID", 3250)
+    arena_batch_size: int = _env_int("ARENA_BATCH_SIZE", 20)
+    arena_id_gap_limit: int = _env_int("ARENA_ID_GAP_LIMIT", 10)
     chat_interval_seconds: int = _env_int("CHAT_INTERVAL_SECONDS", 30)
     guilds_interval_seconds: int = _env_int("GUILDS_INTERVAL_SECONDS", 900)
     guilds_detail_batch_size: int = _env_int("GUILDS_DETAIL_BATCH_SIZE", 8)
@@ -99,7 +102,7 @@ class Settings:
 
     def __post_init__(self) -> None:
         if self.enabled_modules is None:
-            object.__setattr__(self, "enabled_modules", _csv(os.getenv("ENABLED_MODULES", "auction,city,mine,quest,chat,guilds,twitch")))
+            object.__setattr__(self, "enabled_modules", _csv(os.getenv("ENABLED_MODULES", "auction,city,mine,quest,chat,guilds,twitch,arena")))
         else:
             object.__setattr__(self, "enabled_modules", {name.strip().lower() for name in self.enabled_modules if name.strip()})
         if not self.game_origin.startswith("https://"):
@@ -112,6 +115,14 @@ class Settings:
             raise ValueError("MAX_CONCURRENT_REQUESTS должен быть >= 1")
         if self.snapshot_retention_days < 0:
             raise ValueError("SNAPSHOT_RETENTION_DAYS не должен быть отрицательным")
+        if self.arena_interval_seconds < 10 or self.arena_interval_seconds > 86400:
+            raise ValueError("ARENA_INTERVAL_SECONDS должен быть от 10 до 86400")
+        if self.arena_start_fight_id < 1:
+            raise ValueError("ARENA_START_FIGHT_ID должен быть >= 1")
+        if self.arena_batch_size < 1 or self.arena_batch_size > 100:
+            raise ValueError("ARENA_BATCH_SIZE должен быть от 1 до 100")
+        if self.arena_id_gap_limit < 0 or self.arena_id_gap_limit > 50:
+            raise ValueError("ARENA_ID_GAP_LIMIT должен быть от 0 до 50")
         if self.chat_interval_seconds < 5:
             raise ValueError("CHAT_INTERVAL_SECONDS должен быть >= 5")
         if self.guilds_interval_seconds < 60 or self.guilds_interval_seconds > 86400:
