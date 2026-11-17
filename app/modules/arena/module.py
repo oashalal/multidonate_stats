@@ -846,13 +846,16 @@ class ArenaModule(BaseModule):
         return True, display_names
 
     async def collect_once(self) -> None:
-        async with self._scan_lock:
-            db = self.db.db
-            cursor = self.debug_scan_state()["next_fight_id"]
-            attempts = 0
-            inserted = 0
+        db = self.db.db
+        attempts = 0
+        inserted = 0
 
-            while True:
+        while True:
+            # Keep cursor edits responsive during long sequential scans. The lock covers
+            # one requested ID and its persistence, so a manual update cannot be
+            # overwritten by the current fight but does not wait for the whole cycle.
+            async with self._scan_lock:
+                cursor = self.debug_scan_state()["next_fight_id"]
                 fight = await self._fetch_fight(cursor)
                 attempts += 1
                 if fight is None:
@@ -885,9 +888,11 @@ class ArenaModule(BaseModule):
                 self.meta_set("scan_cursor", str(cursor))
                 db.commit()
 
+        async with self._scan_lock:
             self.meta_set("last_scan_at", utc_now())
             db.commit()
-            self.log.debug("arena scan attempts=%s inserted=%s cursor=%s", attempts, inserted, cursor)
+            cursor = self.debug_scan_state()["next_fight_id"]
+        self.log.debug("arena scan attempts=%s inserted=%s cursor=%s", attempts, inserted, cursor)
 
     async def summary(self) -> dict[str, Any]:
         base = await super().summary()
