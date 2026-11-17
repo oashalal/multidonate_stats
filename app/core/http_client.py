@@ -16,6 +16,11 @@ class GameApiError(RuntimeError):
     pass
 
 
+class GameApiNotFound(GameApiError):
+    """The requested public game record does not exist (HTTP 404)."""
+
+
+
 # Пауза после ответов «слишком часто / сервис недоступен», если сервер не прислал Retry-After.
 DEFAULT_COOLDOWN_SECONDS = 60.0
 MAX_COOLDOWN_SECONDS = 900.0
@@ -88,6 +93,8 @@ class GameApiClient:
     def _raise_for_status(self, response: httpx.Response, safe_path: str, prefix: str = "") -> None:
         """Convert unexpected statuses into GameApiError without leaking bodies or URLs."""
         code = response.status_code
+        if code == 404:
+            raise GameApiNotFound(f"{safe_path}: HTTP 404")
         if code in (401, 403):
             raise GameApiError(f"{prefix}{safe_path}: HTTP {code}; проверьте права доступа и настройки сессии")
         if 300 <= code < 400:
