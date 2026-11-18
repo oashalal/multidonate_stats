@@ -242,7 +242,7 @@ test("guild detail shows each member's activity measure", () => {
   assert.ok(html.includes("Рейтинг арены"));
   assert.ok(html.includes('data-guild-member-sort'));
   assert.ok(html.includes('option value="arena_rating">Рейтингу арены'));
-  assert.ok(html.includes("1540"));
+  assert.ok(html.replace(/[\s\u00a0\u202f]/g, "").includes("1540"));
   assert.ok(html.includes("после боя"));
   assert.ok(html.includes("последнего сохранённого рейтингового боя"));
   assert.ok(html.includes("уникальных интервалов"));
