@@ -574,8 +574,8 @@ class ArenaModule(BaseModule):
                       AND f.is_test = 0 AND f.is_bot = 0
                 )
                 SELECT login,
-                       CASE WHEN rating_from IS NULL THEN NULL
-                            ELSE rating_from + COALESCE(rating_delta, 0)
+                       CASE WHEN rating_from IS NULL OR rating_delta IS NULL THEN NULL
+                            ELSE rating_from + rating_delta
                        END AS arena_rating,
                        rating_at_ms AS arena_rating_at_ms
                 FROM ranked

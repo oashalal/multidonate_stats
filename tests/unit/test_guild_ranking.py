@@ -178,7 +178,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                         (102, "def", "alice", 1010, 25),
                         (103, "atk", "alice", 9000, 1000),
                         (104, "def", "bob", 8000, 1000),
-                        (105, "atk", "carol", None, None),
+                        (105, "atk", "carol", 700, None),
                     ):
                         arena_db.execute(
                             """INSERT INTO arena_fight_sides(
