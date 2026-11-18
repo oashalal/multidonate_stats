@@ -156,6 +156,7 @@ async def arena_players(
     page_size: int = Query(25, ge=10, le=100),
     sort: str = Query("fights", max_length=32),
     direction: str = Query("desc", max_length=4),
+    min_fights: int = Query(1, ge=1, le=100_000),
 ):
     """Return a paginated, sortable leaderboard of public ranked arena fights."""
     module = _module_or_404(request, "arena")
@@ -165,6 +166,7 @@ async def arena_players(
         sort=sort,
         direction=direction,
         search=q,
+        min_fights=min_fights,
     )
 
 
