@@ -256,6 +256,28 @@
 .arena-result-pill.draw { color: var(--arena-muted); background: rgba(140, 152, 177, .12); }
 .arena-mini-track { width: 75px; height: 5px; margin: 0; }
 .arena-profile .arena-table-card { margin-top: 0; }
+/* Compact profile tables should size to their contents instead of inheriting
+   the 1500px minimum used by the wide overview and fight-history tables. */
+.arena-profile-compact-scroll { width: fit-content; max-width: 100%; }
+.arena-data-table.arena-profile-compact-table {
+  width: max-content;
+  min-width: 0;
+  table-layout: auto;
+}
+.arena-profile-actions-table td:first-child {
+  max-width: 280px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.arena-profile-opponents-table td:first-child {
+  max-width: 220px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.arena-profile-opponents-table .arena-player-link {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .arena-empty { display: grid; min-height: 100px; align-content: center; gap: 6px; padding: 22px; border: 1px dashed var(--arena-border); border-radius: 12px; color: var(--arena-muted); text-align: center; }
 .arena-empty strong { color: var(--arena-ink); font-size: 12px; }
 .arena-empty span { font-size: 10px; }
