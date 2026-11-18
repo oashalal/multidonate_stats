@@ -67,6 +67,7 @@ def make_module():
     )
     module = ArenaModule.__new__(ArenaModule)
     module.db = SimpleNamespace(db=connection)
+    module.ctx = SimpleNamespace(performance_metrics=None)
     return module
 
 
