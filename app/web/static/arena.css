@@ -166,7 +166,7 @@
 .arena-data-table .arena-outcome-cell { margin-left: auto; }
 .arena-data-table .arena-result-bar { margin-top: 0; }
 .arena-table-scroll { width: 100%; overflow: auto; border: 1px solid var(--arena-border); border-radius: 10px; scrollbar-width: thin; }
-.arena-data-table { width: 100%; min-width: 1500px; border-collapse: separate; border-spacing: 0; font-size: 11px; font-variant-numeric: tabular-nums; }
+.arena-data-table { width: 100%; min-width: 1400px; border-collapse: separate; border-spacing: 0; font-size: 11px; font-variant-numeric: tabular-nums; }
 .arena-data-table th,
 .arena-data-table td { padding: 7px 8px; border-bottom: 1px solid var(--arena-border); text-align: right; white-space: nowrap; }
 .arena-data-table th:first-child,
