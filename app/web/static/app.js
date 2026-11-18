@@ -1266,16 +1266,16 @@ function renderGuildMembersTable(members) {
   const headers = [
     {
       label: "Участник",
-      render: member => \`<button type="button" class="text-link" data-player="\${escapeHtml(member.login)}">\${escapeHtml(member.display_name || member.login)}</button><small class="cell-sub">@\${escapeHtml(member.login)}</small>\`,
+      render: member => `<button type="button" class="text-link" data-player="${escapeHtml(member.login)}">${escapeHtml(member.display_name || member.login)}</button><small class="cell-sub">@${escapeHtml(member.login)}</small>`,
     },
     {
       label: "Рейтинг арены",
       render: member => member.arena_rating == null
         ? "—"
-        : \`\${numberText(member.arena_rating)}<small class="cell-sub">после боя · \${escapeHtml(shortDate(member.arena_rating_at_ms))}</small>\`,
+        : `${numberText(member.arena_rating)}<small class="cell-sub">после боя · ${escapeHtml(shortDate(member.arena_rating_at_ms))}</small>`,
     },
-    { label: "Активность · 7 дней", render: member => \`\${numberText(member.activity_windows_7d ?? member.activity_windows)}<small class="cell-sub">уникальных интервалов</small>\` },
-    { label: "Активность · 24 часа", render: member => \`\${numberText(member.activity_windows_24h)}<small class="cell-sub">уникальных интервалов</small>\` },
+    { label: "Активность · 7 дней", render: member => `${numberText(member.activity_windows_7d ?? member.activity_windows)}<small class="cell-sub">уникальных интервалов</small>` },
+    { label: "Активность · 24 часа", render: member => `${numberText(member.activity_windows_24h)}<small class="cell-sub">уникальных интервалов</small>` },
     { label: "Роль", render: member => escapeHtml(({ leader: "Глава", lead: "Заместитель", officer: "Офицер", trusted: "Доверенный", novice: "Новичок", member: "Участник" })[member.role] || member.role || "—") },
     { label: "Фолловеры Twitch", render: member => numberText(member.followers) },
     { label: "Вступил", render: member => dateText(member.joined_at_ms) },
@@ -1302,29 +1302,29 @@ function renderGuildDetail(data) {
     : "Рейтинг арены недоступен: архив арены выключен или не подключён.";
   const memberRows = renderGuildMembersTable(sortGuildMembers(members));
   const description = guild.description
-    ? \`<p class="guild-detail-description">\${escapeHtml(guild.description)}</p>\`
+    ? `<p class="guild-detail-description">${escapeHtml(guild.description)}</p>`
     : "";
   const visibility = guild.is_open == null ? "Неизвестно" : (guild.is_open ? "Открыта для вступления" : "По заявке");
-  return \`
+  return `
     <div class="guild-detail-overview">
       <div class="mini-metrics">
-        \${metric("Уровень", numberText(guild.level))}
-        \${metric("Опыт гильдии", numberText(guild.xp))}
-        \${metric("Участников по карточке", numberText(guild.member_count))}
-        \${metric("Известно в снимке", numberText(data.known_member_count))}
-        \${metric("Сумма фолловеров", numberText(data.followers_total))}
+        ${metric("Уровень", numberText(guild.level))}
+        ${metric("Опыт гильдии", numberText(guild.xp))}
+        ${metric("Участников по карточке", numberText(guild.member_count))}
+        ${metric("Известно в снимке", numberText(data.known_member_count))}
+        ${metric("Сумма фолловеров", numberText(data.followers_total))}
       </div>
       <div class="guild-detail-meta">
-        <span>\${escapeHtml(visibility)}</span>
-        <span>\${escapeHtml(guild.is_listed ? "Есть в текущем каталоге" : "Не найдена в последнем каталоге")}</span>
-        <span>Обновлена: \${escapeHtml(dateText(guild.last_detail_at || guild.last_seen_at))}</span>
+        <span>${escapeHtml(visibility)}</span>
+        <span>${escapeHtml(guild.is_listed ? "Есть в текущем каталоге" : "Не найдена в последнем каталоге")}</span>
+        <span>Обновлена: ${escapeHtml(dateText(guild.last_detail_at || guild.last_seen_at))}</span>
       </div>
-      \${description}
-      <p class="guild-ranking-note">\${escapeHtml(rosterStatus)} \${escapeHtml(followerNote)}</p>
-      <p class="guild-ranking-note">\${escapeHtml(ratingNote)}</p>
+      ${description}
+      <p class="guild-ranking-note">${escapeHtml(rosterStatus)} ${escapeHtml(followerNote)}</p>
+      <p class="guild-ranking-note">${escapeHtml(ratingNote)}</p>
       <div class="panel-head guild-detail-members-head">
         <div><h3>Участники</h3><p>Можно сортировать по рейтингу арены или активности за выбранный период</p></div>
-        <span class="count-chip">\${numberText(members.length)}</span>
+        <span class="count-chip">${numberText(members.length)}</span>
       </div>
       <div class="guild-detail-members-controls">
         <label for="guild-member-sort">Сортировать участников по
@@ -1335,8 +1335,8 @@ function renderGuildDetail(data) {
           </select>
         </label>
       </div>
-      <div data-guild-members-table>\${memberRows}</div>
-    </div>\`;
+      <div data-guild-members-table>${memberRows}</div>
+    </div>`;
 
 function renderGuildRanking(ranking) {
   const rows = Array.isArray(ranking?.items) ? ranking.items : [];
