@@ -1231,13 +1231,62 @@ function guildRankingRow(row) {
   </tr>`;
 }
 
+function sortGuildMembers(members, sortBy = "activity_windows_7d", direction = "desc") {
+  const allowed = ["arena_rating", "activity_windows_7d", "activity_windows_24h"];
+  const key = allowed.includes(sortBy) ? sortBy : "activity_windows_7d";
+  const multiplier = direction === "asc" ? 1 : -1;
+  const roleOrder = { leader: 0, lead: 1, officer: 2 };
+
+  const compareMetric = (left, right, field, sign = -1) => {
+    const a = left?.[field], b = right?.[field];
+    const aMissing = a === null || a === undefined || !Number.isFinite(Number(a));
+    const bMissing = b === null || b === undefined || !Number.isFinite(Number(b));
+    if (aMissing !== bMissing) return aMissing ? 1 : -1;
+    if (aMissing) return 0;
+    return Number(a) === Number(b) ? 0 : (Number(a) - Number(b)) * sign;
+  };
+
+  const tieFields = key === "activity_windows_7d"
+    ? ["activity_windows_24h"]
+    : ["activity_windows_7d", "activity_windows_24h"];
+  return [...(Array.isArray(members) ? members : [])].sort((left, right) => {
+    const primary = compareMetric(left, right, key, multiplier);
+    if (primary) return primary;
+    for (const field of tieFields) {
+      const tied = compareMetric(left, right, field, -1);
+      if (tied) return tied;
+    }
+    const roleDiff = (roleOrder[left?.role] ?? 3) - (roleOrder[right?.role] ?? 3);
+    if (roleDiff) return roleDiff;
+    return String(left?.login || "").localeCompare(String(right?.login || ""), "ru");
+  });
+}
+
+function renderGuildMembersTable(members) {
+  const headers = [
+    {
+      label: "Участник",
+      render: member => \`<button type="button" class="text-link" data-player="\${escapeHtml(member.login)}">\${escapeHtml(member.display_name || member.login)}</button><small class="cell-sub">@\${escapeHtml(member.login)}</small>\`,
+    },
+    {
+      label: "Рейтинг арены",
+      render: member => member.arena_rating == null
+        ? "—"
+        : \`\${numberText(member.arena_rating)}<small class="cell-sub">после боя · \${escapeHtml(shortDate(member.arena_rating_at_ms))}</small>\`,
+    },
+    { label: "Активность · 7 дней", render: member => \`\${numberText(member.activity_windows_7d ?? member.activity_windows)}<small class="cell-sub">уникальных интервалов</small>\` },
+    { label: "Активность · 24 часа", render: member => \`\${numberText(member.activity_windows_24h)}<small class="cell-sub">уникальных интервалов</small>\` },
+    { label: "Роль", render: member => escapeHtml(({ leader: "Глава", lead: "Заместитель", officer: "Офицер", trusted: "Доверенный", novice: "Новичок", member: "Участник" })[member.role] || member.role || "—") },
+    { label: "Фолловеры Twitch", render: member => numberText(member.followers) },
+    { label: "Вступил", render: member => dateText(member.joined_at_ms) },
+    { label: "Последнее наблюдение", render: member => dateText(member.last_observed_at) },
+  ];
+  return table(headers, members, "В сохранённом публичном составе пока нет участников.");
+}
+
 function renderGuildDetail(data) {
   const guild = data.guild || {};
   const members = Array.isArray(data.members) ? data.members : [];
-  const roles = {
-    leader: "Глава", lead: "Заместитель", officer: "Офицер",
-    trusted: "Доверенный", novice: "Новичок", member: "Участник",
-  };
   const rosterStatus = guild.roster_complete === true
     ? "Состав подтверждён полным публичным снимком."
     : guild.roster_complete === false
@@ -1248,45 +1297,46 @@ function renderGuildDetail(data) {
       ? "Сумма неизвестна: проверка Twitch ещё не завершена для всех участников."
       : "Сумма недоступна: модуль Twitch выключен или не подключён.")
     : "Сумма рассчитана по полному составу и подтверждённым счётчикам Twitch.";
-  const memberRows = table([
-    {
-      label: "Участник",
-      render: member => `<button type="button" class="text-link" data-player="${escapeHtml(member.login)}">${escapeHtml(member.display_name || member.login)}</button><small class="cell-sub">@${escapeHtml(member.login)}</small>`,
-    },
-    { label: "Активность · 7 дней", render: member => `${numberText(member.activity_windows_7d ?? member.activity_windows)}<small class="cell-sub">уникальных интервалов</small>` },
-    { label: "Активность · 24 часа", render: member => `${numberText(member.activity_windows_24h)}<small class="cell-sub">уникальных интервалов</small>` },
-    { label: "Роль", render: member => escapeHtml(roles[member.role] || member.role || "—") },
-    { label: "Фолловеры Twitch", render: member => numberText(member.followers) },
-    { label: "Вступил", render: member => dateText(member.joined_at_ms) },
-    { label: "Последнее наблюдение", render: member => dateText(member.last_observed_at) },
-  ], members, "В сохранённом публичном составе пока нет участников.");
+  const ratingNote = data.sources?.arena
+    ? "Рейтинг арены — значение после последнего сохранённого рейтингового боя; он может отставать от текущего."
+    : "Рейтинг арены недоступен: архив арены выключен или не подключён.";
+  const memberRows = renderGuildMembersTable(sortGuildMembers(members));
   const description = guild.description
-    ? `<p class="guild-detail-description">${escapeHtml(guild.description)}</p>`
+    ? \`<p class="guild-detail-description">\${escapeHtml(guild.description)}</p>\`
     : "";
   const visibility = guild.is_open == null ? "Неизвестно" : (guild.is_open ? "Открыта для вступления" : "По заявке");
-  return `
+  return \`
     <div class="guild-detail-overview">
       <div class="mini-metrics">
-        ${metric("Уровень", numberText(guild.level))}
-        ${metric("Опыт гильдии", numberText(guild.xp))}
-        ${metric("Участников по карточке", numberText(guild.member_count))}
-        ${metric("Известно в снимке", numberText(data.known_member_count))}
-        ${metric("Сумма фолловеров", numberText(data.followers_total))}
+        \${metric("Уровень", numberText(guild.level))}
+        \${metric("Опыт гильдии", numberText(guild.xp))}
+        \${metric("Участников по карточке", numberText(guild.member_count))}
+        \${metric("Известно в снимке", numberText(data.known_member_count))}
+        \${metric("Сумма фолловеров", numberText(data.followers_total))}
       </div>
       <div class="guild-detail-meta">
-        <span>${escapeHtml(visibility)}</span>
-        <span>${escapeHtml(guild.is_listed ? "Есть в текущем каталоге" : "Не найдена в последнем каталоге")}</span>
-        <span>Обновлена: ${escapeHtml(dateText(guild.last_detail_at || guild.last_seen_at))}</span>
+        <span>\${escapeHtml(visibility)}</span>
+        <span>\${escapeHtml(guild.is_listed ? "Есть в текущем каталоге" : "Не найдена в последнем каталоге")}</span>
+        <span>Обновлена: \${escapeHtml(dateText(guild.last_detail_at || guild.last_seen_at))}</span>
       </div>
-      ${description}
-      <p class="guild-ranking-note">${escapeHtml(rosterStatus)} ${escapeHtml(followerNote)}</p>
+      \${description}
+      <p class="guild-ranking-note">\${escapeHtml(rosterStatus)} \${escapeHtml(followerNote)}</p>
+      <p class="guild-ranking-note">\${escapeHtml(ratingNote)}</p>
       <div class="panel-head guild-detail-members-head">
-        <div><h3>Участники</h3><p>Сначала самые активные за 7 дней; при равенстве учитывается активность за последние 24 часа</p></div>
-        <span class="count-chip">${numberText(members.length)}</span>
+        <div><h3>Участники</h3><p>Можно сортировать по рейтингу арены или активности за выбранный период</p></div>
+        <span class="count-chip">\${numberText(members.length)}</span>
       </div>
-      ${memberRows}
-    </div>`;
-}
+      <div class="guild-detail-members-controls">
+        <label for="guild-member-sort">Сортировать участников по
+          <select id="guild-member-sort" data-guild-member-sort>
+            <option value="activity_windows_7d" selected>Активности · 7 дней</option>
+            <option value="activity_windows_24h">Активности · 24 часа</option>
+            <option value="arena_rating">Рейтингу арены</option>
+          </select>
+        </label>
+      </div>
+      <div data-guild-members-table>\${memberRows}</div>
+    </div>\`;
 
 function renderGuildRanking(ranking) {
   const rows = Array.isArray(ranking?.items) ? ranking.items : [];
@@ -1404,10 +1454,29 @@ function bindGuildRanking(root, ranking) {
   const dialogTitle = section.querySelector("[data-guild-detail-title]");
   const dialogContent = section.querySelector("[data-guild-detail-content]");
   let detailSequence = 0;
+  let currentGuildMembers = [];
   const closeDialog = () => {
     if (typeof dialog?.close === "function" && dialog.open) dialog.close();
     else dialog?.removeAttribute("open");
   };
+  dialogContent?.addEventListener("click", event => {
+    const button = event.target.closest?.("[data-player]");
+    if (!button) return;
+    const login = button.dataset.player;
+    closeDialog();
+    showPage("players");
+    loadPlayers().then(() => openPlayer(login));
+  });
+  dialogContent?.addEventListener("change", event => {
+    const select = event.target.closest?.("[data-guild-member-sort]");
+    if (!select) return;
+    const tableRoot = dialogContent.querySelector("[data-guild-members-table]");
+    if (tableRoot) {
+      tableRoot.innerHTML = renderGuildMembersTable(
+        sortGuildMembers(currentGuildMembers, select.value),
+      );
+    }
+  });
   const openGuild = async guildId => {
     if (!dialog || !dialogContent || !dialogTitle) return;
     const sequence = ++detailSequence;
@@ -1419,15 +1488,8 @@ function bindGuildRanking(root, ranking) {
       const data = await api(`/api/modules/guilds/${encodeURIComponent(guildId)}`);
       if (sequence !== detailSequence) return;
       dialogTitle.textContent = data.guild?.name || `Гильдия ${guildId}`;
+      currentGuildMembers = Array.isArray(data.members) ? data.members : [];
       dialogContent.innerHTML = renderGuildDetail(data);
-      dialogContent.querySelectorAll("[data-player]").forEach(button => {
-        button.addEventListener("click", () => {
-          const login = button.dataset.player;
-          closeDialog();
-          showPage("players");
-          loadPlayers().then(() => openPlayer(login));
-        });
-      });
     } catch {
       if (sequence !== detailSequence) return;
       dialogTitle.textContent = "Карточка гильдии";

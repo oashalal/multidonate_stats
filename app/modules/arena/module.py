@@ -541,6 +541,58 @@ class ArenaModule(BaseModule):
                     found.add(login)
         return found
 
+    def guild_member_metrics(self, logins: set[str]) -> dict[str, dict[str, int | None]]:
+        """Return each login's most recently recorded public post-fight arena rating."""
+        normalized = sorted({
+            login.casefold()
+            for raw in logins
+            if (login := valid_login(raw))
+        })
+        if not normalized:
+            return {}
+
+        result: dict[str, dict[str, int | None]] = {}
+        db = self.db.db
+        # Keep each IN clause below SQLite's usual bound-parameter limit.
+        for offset in range(0, len(normalized), 400):
+            batch = normalized[offset:offset + 400]
+            placeholders = ",".join("?" for _ in batch)
+            rows = db.execute(
+                f"""
+                WITH ranked AS (
+                    SELECT p.login, f.at_ms AS rating_at_ms,
+                           side.rating_from, side.rating_delta,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY p.login COLLATE NOCASE
+                               ORDER BY COALESCE(f.at_ms, 0) DESC, f.fight_id DESC
+                           ) AS rank_pos
+                    FROM arena_participants AS p
+                    JOIN arena_fights AS f ON f.fight_id = p.fight_id
+                    JOIN arena_fight_sides AS side
+                      ON side.fight_id = p.fight_id AND side.side = p.side
+                    WHERE p.login COLLATE NOCASE IN ({placeholders})
+                      AND f.is_test = 0 AND f.is_bot = 0
+                )
+                SELECT login,
+                       CASE WHEN rating_from IS NULL THEN NULL
+                            ELSE rating_from + COALESCE(rating_delta, 0)
+                       END AS arena_rating,
+                       rating_at_ms AS arena_rating_at_ms
+                FROM ranked
+                WHERE rank_pos = 1
+                """,
+                tuple(batch),
+            ).fetchall()
+            for row in rows:
+                login = str(row["login"] or "").casefold()
+                value = row["arena_rating"]
+                at_ms = row["arena_rating_at_ms"]
+                result[login] = {
+                    "arena_rating": int(value) if value is not None else None,
+                    "arena_rating_at_ms": int(at_ms) if at_ms is not None else None,
+                }
+        return result
+
     async def _fetch_fight(self, fight_id: int) -> dict[str, Any] | None:
         try:
             raw = await self.ctx.api.get_json("/api/arena/fight", params={"id": fight_id})
