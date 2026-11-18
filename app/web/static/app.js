@@ -1337,6 +1337,7 @@ function renderGuildDetail(data) {
       </div>
       <div data-guild-members-table>${memberRows}</div>
     </div>`;
+}
 
 function renderGuildRanking(ranking) {
   const rows = Array.isArray(ranking?.items) ? ranking.items : [];

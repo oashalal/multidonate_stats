@@ -218,7 +218,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
 
                     self.assertEqual(result["sources"], {
                         "activity": True, "auction": True, "mine": True, "chat": True,
-                        "twitch": True, "arena": True,
+                        "twitch": True,
                     })
                     self.assertEqual(rows["1"]["activity_windows_7d"], 3)
                     self.assertEqual(rows["1"]["activity_windows_24h"], 2)
