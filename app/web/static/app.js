@@ -632,6 +632,13 @@ async function openPlayer(login) {
         });
       });
     });
+    const arenaProfilePanel = panel.querySelector('[data-profile-panel="arena"]');
+    if (arenaProfilePanel) {
+      arenaProfilePanel.addEventListener("click", event => {
+        const link = event.target.closest("[data-player]");
+        if (link && arenaProfilePanel.contains(link)) openPlayer(link.dataset.player);
+      });
+    }
     const auctionProfilePanel = panel.querySelector('[data-profile-panel="auction"]');
     if (auctionProfilePanel) bindAuctionTradeCalculator(auctionProfilePanel, login);
     if (window.matchMedia("(max-width: 800px)").matches) {
@@ -1573,151 +1580,10 @@ function arenaFighterList(rows) {
   }).join("");
 }
 function renderArena(data) {
-  const counts = data.counts || {}, coverage = data.coverage || {};
-  const players = Array.isArray(data.players) ? data.players : [];
-  const classes = Array.isArray(data.classes) ? data.classes : [];
-  const matchups = Array.isArray(data.class_matchups) ? data.class_matchups : [];
-  const compositions = Array.isArray(data.compositions) ? data.compositions : [];
-  const squads = Array.isArray(data.squads) ? data.squads : [];
-  const fights = Array.isArray(data.recent_fights) ? data.recent_fights : [];
-  const playerTable = table([
-    { label: "Игрок", render: r => arenaPlayerButton(r.login, r.display_name) },
-    { label: "Класс", render: r => escapeHtml(arenaRole(r.primary_role)) },
-    { label: "Бои", render: r => numberText(r.fights) },
-    { label: "П / П", render: r => numberText(r.wins) + " / " + numberText(r.losses) },
-    { label: "Винрейт", render: r => "<strong>" + escapeHtml(arenaPercent(r.win_rate)) + "</strong>" },
-    { label: "Урон всего", render: r => numberText(r.damage_dealt) },
-    { label: "Урон / бой", render: r => numberText(r.avg_damage) },
-    { label: "Макс. HP", render: r => numberText(r.avg_hp) },
-    { label: "Стартовое HP", render: r => numberText(r.avg_starting_hp) },
-    { label: "Рейтинг Δ", render: r => numberText(r.rating_delta) },
-    { label: "Лечение", render: r => numberText(r.healing_done) },
-    { label: "Убийства", render: r => numberText(r.kills) },
-  ], players, "Статистика игроков появится после сбора боёв.");
-  const classTable = table([
-    { label: "Класс", render: r => "<strong>" + escapeHtml(arenaRole(r.role)) + "</strong>" },
-    { label: "Участий", render: r => numberText(r.appearances) },
-    { label: "Игроков", render: r => numberText(r.players) },
-    { label: "П / П", render: r => numberText(r.wins) + " / " + numberText(r.losses) },
-    { label: "Винрейт", render: r => arenaPercent(r.win_rate) },
-    { label: "Урон", render: r => numberText(r.avg_damage) },
-    { label: "Лечение", render: r => numberText(r.avg_healing) },
-    { label: "Макс. HP", render: r => numberText(r.avg_hp) },
-    { label: "Старт. HP", render: r => numberText(r.avg_starting_hp) },
-    { label: "Уровень", render: r => numberText(r.avg_level) },
-    { label: "Рейтинг Δ", render: r => numberText(r.rating_delta) },
-  ], classes, "Данные по классам появятся после первых боёв.");
-  const matchupTable = table([
-    { label: "Класс", render: r => escapeHtml(arenaRole(r.role)) },
-    { label: "Против класса", render: r => escapeHtml(arenaRole(r.opponent_role)) },
-    { label: "Пар", render: r => numberText(r.matchups) },
-    { label: "Побед / поражений", render: r => numberText(r.wins) + " / " + numberText(r.losses) },
-    { label: "Винрейт", render: r => arenaPercent(r.win_rate) },
-    { label: "Урон / бой", render: r => numberText(r.avg_damage) },
-    { label: "Лечение / бой", render: r => numberText(r.avg_healing) },
-  ], matchups, "Матчапы появятся после накопления боёв разных классов.");
-  const compositionTable = table([
-    { label: "Состав", render: r => escapeHtml((r.composition_key || "").split("|").map(part => {
-      const bits = part.split("x");
-      return arenaRole(bits[0]) + " × " + (bits[1] || "1");
-    }).join(", ")) },
-    { label: "Боев", render: r => numberText(r.fights) },
-    { label: "П / П", render: r => numberText(r.wins) + " / " + numberText(r.losses) },
-    { label: "Винрейт", render: r => arenaPercent(r.win_rate) },
-    { label: "Раундов", render: r => numberText(r.avg_rounds) },
-  ], compositions, "Пока нет повторяющихся сочетаний классов.");
-  const squadTable = table([
-    { label: "Участники", render: r => (r.players || []).map(login => arenaPlayerButton(login)).join(", ") },
-    { label: "Боев", render: r => numberText(r.fights) },
-    { label: "П / П", render: r => numberText(r.wins) + " / " + numberText(r.losses) },
-    { label: "Винрейт", render: r => arenaPercent(r.win_rate) },
-  ], squads, "Повторяющиеся отряды появятся по мере накопления истории.");
-  const recent = fights.length ? fights.map(f => {
-    const result = f.winner === "atk" ? "Победа атаки" : f.winner === "def" ? "Победа защиты" : f.winner === "draw" ? "Ничья" : "Без результата";
-    return '<article class="panel content-panel arena-fight-card"><div class="panel-head"><div><h2>Бой #' +
-      numberText(f.fight_id) + " · " + escapeHtml(f.kind || "arena") + '</h2><p>' +
-      escapeHtml(dateText(f.at)) + " · " + numberText(f.rounds) + " раундов · " + escapeHtml(f.why || "—") +
-      '</p></div><span class="pill">' + escapeHtml(result) + '</span></div><div class="arena-fight-sides">' +
-      '<section><h3>Атака · ' + escapeHtml(f.atk_name || "Команда атаки") + '</h3>' + arenaFighterList(f.atk_players) +
-      '</section><section><h3>Защита · ' + escapeHtml(f.def_name || "Команда защиты") + '</h3>' +
-      arenaFighterList(f.def_players) + '</section></div></article>';
-  }).join("") : empty("Пока нет сохранённых боёв", "Первые записи появятся после запуска сборщика.");
-  const range = coverage.first_fight_id == null ? "Диапазон ID пока неизвестен" :
-    "Сохранены ID от " + numberText(coverage.first_fight_id) + " до " + numberText(coverage.latest_fight_id);
-  return '<section class="panel content-panel"><div class="mini-metrics">' +
-    metric("Сохранено боёв", numberText(counts.fights || 0), numberText(counts.ranked_fights || 0) + " рейтинговых") +
-    metric("Участников", numberText(counts.players || 0)) +
-    metric("Событий журнала", numberText(counts.events || 0)) +
-    metric("Среднее раундов", numberText(counts.avg_rounds)) +
-    metric("Тестовые бои", numberText(counts.test_fights || 0)) +
-    metric("Бои с ботами", numberText(counts.bot_fights || 0)) +
-    '</div><p class="muted">' + escapeHtml(range) + " · следующий ID: " + numberText(coverage.next_fight_id) +
-    (coverage.last_scan_at ? " · проверено " + escapeHtml(dateText(coverage.last_scan_at)) : "") +
-    '.</p><p class="muted">Сервер хранит ограниченную историю. Уже собранные записи остаются в локальной базе; недоступные ID не считаются боями.</p></section>' +
-    '<section class="panel content-panel"><div class="panel-head"><div><h2>Статистика игроков</h2><p>Рейтинговые бои; тестовые записи и бои с ботами исключены</p></div></div>' + playerTable + '</section>' +
-    '<section class="panel content-panel"><div class="panel-head"><div><h2>Эффективность классов</h2><p>Статистика по всем появлениям игроков</p></div></div>' + classTable + '</section>' +
-    '<section class="panel content-panel"><div class="panel-head"><div><h2>Матчапы классов</h2><p>Результаты встреч класса против каждого класса соперника</p></div></div>' + matchupTable + '</section>' +
-    '<div class="chat-charts-grid"><section class="panel content-panel"><div class="panel-head"><div><h2>Сочетания классов</h2><p>Классы и количество участников</p></div></div>' + compositionTable + '</section>' +
-    '<section class="panel content-panel"><div class="panel-head"><div><h2>Повторяющиеся отряды</h2><p>Тот же набор игроков, независимо от расстановки</p></div></div>' + squadTable + '</section></div>' +
-    '<section class="arena-fights-list"><div class="panel-head"><div><h2>Последние бои</h2><p>Участники и статистика из журнала</p></div></div>' + recent + '</section>';
+  return window.arenaUI.render(data);
 }
 function renderArenaProfile(section) {
-  if (!section || !section.available) return empty("Статистика арены пока отсутствует", "Игрок появится после сбора его боя.");
-  const s = section.stats || {}, roles = section.roles || [], actions = section.actions || [];
-  const opponents = section.opponents || [], fights = section.fights || [];
-  const roleTable = table([
-    { label: "Класс", render: r => escapeHtml(arenaRole(r.role)) },
-    { label: "Бои", render: r => numberText(r.fights) },
-    { label: "П / П", render: r => numberText(r.wins) + " / " + numberText(r.losses) },
-    { label: "Винрейт", render: r => arenaPercent(r.win_rate) },
-    { label: "Урон / бой", render: r => numberText(r.avg_damage) },
-    { label: "Лечение / бой", render: r => numberText(r.avg_healing) },
-    { label: "Макс. HP", render: r => numberText(r.avg_hp) },
-    { label: "Старт. HP", render: r => numberText(r.avg_starting_hp) },
-    { label: "Рейтинг Δ", render: r => numberText(r.rating_delta) },
-  ], roles, "История классов ещё не накоплена.");
-  const actionTable = table([
-    { label: "Действие", render: r => "<strong>" + escapeHtml(r.action_name || r.action_code) + "</strong><small class='cell-sub'>" + escapeHtml(r.event_type) + "</small>" },
-    { label: "Использований", render: r => numberText(r.uses) },
-    { label: "Урон", render: r => numberText(r.damage) },
-    { label: "Лечение", render: r => numberText(r.healing) },
-  ], actions, "Действия появятся после сбора журнала боёв.");
-  const opponentTable = table([
-    { label: "Соперник", render: r => arenaPlayerButton(r.login, r.display_name) },
-    { label: "Встреч", render: r => numberText(r.fights) },
-    { label: "Побед игрока", render: r => numberText(r.wins) },
-    { label: "Поражений игрока", render: r => numberText(r.losses) },
-    { label: "Винрейт", render: r => arenaPercent(r.win_rate) },
-  ], opponents, "Соперники появятся после накопления боёв.");
-  const fightTable = table([
-    { label: "Бой", render: r => "#" + numberText(r.fight_id) },
-    { label: "Дата", render: r => dateText(r.at) },
-    { label: "Результат", render: r => escapeHtml(r.result === "win" ? "Победа" : r.result === "loss" ? "Поражение" : r.result === "draw" ? "Ничья" : "Неизвестно") },
-    { label: "Рейтинг Δ", render: r => numberText(r.my_rating_delta) },
-    { label: "Соперники", render: r => (r.opponents || []).map(login => arenaPlayerButton(login)).join(", ") || "—" },
-    { label: "Класс", render: r => escapeHtml(arenaRole(r.role)) },
-    { label: "Урон", render: r => numberText(r.damage_dealt) },
-    { label: "Получено", render: r => numberText(r.damage_received) },
-    { label: "Лечение", render: r => numberText(r.healing_done) },
-    { label: "Убийства", render: r => numberText(r.kills) },
-  ], fights, "Бои игрока ещё не сохранены.");
-  const avgDamage = s.fights ? Number(s.damage_dealt || 0) / Number(s.fights) : null;
-  return '<section class="panel content-panel"><div class="mini-metrics">' +
-    metric("Боев", numberText(s.fights)) + metric("Побед", numberText(s.wins)) +
-    metric("Поражений", numberText(s.losses)) + metric("Винрейт", arenaPercent(s.win_rate)) +
-    metric("Макс. HP", numberText(s.avg_hp)) + metric("Стартовое HP", numberText(s.avg_starting_hp)) +
-    metric("Средний урон", numberText(avgDamage)) + metric("Изменение рейтинга", numberText(s.rating_delta)) +
-    metric("Всего урона", numberText(s.damage_dealt)) + metric("Лечение", numberText(s.healing_done)) +
-    metric("Убийства / смерти", numberText(s.kills) + " / " + numberText(s.deaths)) +
-    metric("Криты", numberText(s.critical_hits)) + metric("Уклонения", numberText(s.dodges)) +
-    metric("Способности", numberText(s.abilities)) +
-    '</div><p class="muted">Средняя продолжительность: ' + numberText(s.avg_rounds) +
-    ' раундов · максимальный урон за бой: ' + numberText(s.max_damage) +
-    ' · попадания: ' + numberText(s.hits_landed) + ' из ' + numberText(s.hits) + '.</p></section>' +
-    '<section class="panel content-panel"><div class="panel-head"><div><h2>Классы игрока</h2><p>Винрейт и вклад отдельно для каждого класса</p></div></div>' + roleTable + '</section>' +
-    '<section class="panel content-panel"><div class="panel-head"><div><h2>Действия и способности</h2><p>События журнала; базовые атаки и лечение выделяются отдельно</p></div></div>' + actionTable + '</section>' +
-    '<section class="panel content-panel"><div class="panel-head"><div><h2>Соперники</h2><p>Кого игрок побеждал и кому проигрывал</p></div></div>' + opponentTable + '</section>' +
-    '<section class="panel content-panel"><div class="panel-head"><div><h2>История боёв</h2><p>Последние сохранённые рейтинговые матчи</p></div></div>' + fightTable + '</section>';
+  return window.arenaUI.renderProfile(section);
 }
 
 function renderGenericModule(moduleId, data) {
@@ -1764,6 +1630,12 @@ async function loadModuleData(moduleId) {
     let html = friendlyModuleStatus(summary);
     html += renderModuleContent(moduleId, data);
     contentBox.innerHTML = html;
+    if (moduleId === "arena") {
+      window.arenaUI.mount(contentBox, login => {
+        showPage("players");
+        loadPlayers().then(() => openPlayer(login));
+      });
+    }
     if (moduleId === "auction") window.auctionItemStats.bind(contentBox);
     if (moduleId === "chat") bindChatWordSearch(contentBox);
     if (moduleId === "guilds") bindGuildRanking(contentBox, data.ranking || {});
@@ -1777,13 +1649,15 @@ async function loadModuleData(moduleId) {
         });
       });
     }
-    contentBox.querySelectorAll("[data-player]").forEach(button => {
-      button.addEventListener("click", () => {
-        const login = button.dataset.player;
-        showPage("players");
-        loadPlayers().then(() => openPlayer(login));
+    if (moduleId !== "arena") {
+      contentBox.querySelectorAll("[data-player]").forEach(button => {
+        button.addEventListener("click", () => {
+          const login = button.dataset.player;
+          showPage("players");
+          loadPlayers().then(() => openPlayer(login));
+        });
       });
-    });
+    }
   } catch (error) {
     if (seq !== state.seq.module) return;
     contentBox.innerHTML = empty("Не удалось загрузить раздел", "Попробуйте обновить страницу.");

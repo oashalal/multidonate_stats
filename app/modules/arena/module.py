@@ -916,6 +916,142 @@ class ArenaModule(BaseModule):
         total = wins + losses
         return round(wins * 100 / total, 2) if total else None
 
+    PLAYER_SORT_COLUMNS = {
+        "login": "login",
+        "display_name": "display_name",
+        "primary_role": "primary_role",
+        "fights": "fights",
+        "wins": "wins",
+        "losses": "losses",
+        "draws": "draws",
+        "win_rate": "win_rate",
+        "damage_dealt": "damage_dealt",
+        "avg_damage": "avg_damage",
+        "damage_received": "damage_received",
+        "healing_done": "healing_done",
+        "avg_healing": "avg_healing",
+        "kills": "kills",
+        "deaths": "deaths",
+        "avg_hp": "avg_hp",
+        "avg_starting_hp": "avg_starting_hp",
+        "rating_delta": "rating_delta",
+        "max_damage": "max_damage",
+    }
+
+    def _player_aggregate_query(self, search: str = "") -> tuple[str, tuple[str, ...]]:
+        """Shared, public-only player aggregate used by ranking and records."""
+        conditions = [
+            "p.login IS NOT NULL",
+            "f.is_test=0",
+            "f.is_bot=0",
+        ]
+        params: list[str] = []
+        term = str(search or "").strip()[:64]
+        if term:
+            conditions.append(
+                "(LOWER(p.login) LIKE LOWER(?) OR LOWER(COALESCE(p.display_name,'')) LIKE LOWER(?))"
+            )
+            pattern = f"%{term}%"
+            params.extend((pattern, pattern))
+        query = f"""SELECT p.login, MAX(p.display_name) AS display_name,
+                   COUNT(*) AS fights,
+                   SUM(CASE WHEN s.won=1 THEN 1 ELSE 0 END) AS wins,
+                   SUM(CASE WHEN s.won=0 THEN 1 ELSE 0 END) AS losses,
+                   SUM(CASE WHEN s.won=2 THEN 1 ELSE 0 END) AS draws,
+                   ROUND(100.0 * SUM(CASE WHEN s.won=1 THEN 1 ELSE 0 END) /
+                         NULLIF(SUM(CASE WHEN s.won IN (0,1) THEN 1 ELSE 0 END),0), 2) AS win_rate,
+                   SUM(p.damage_dealt) AS damage_dealt,
+                   AVG(p.damage_dealt) AS avg_damage,
+                   SUM(p.damage_received) AS damage_received,
+                   SUM(p.healing_done) AS healing_done,
+                   AVG(p.healing_done) AS avg_healing,
+                   SUM(p.kills) AS kills, SUM(p.deaths) AS deaths,
+                   AVG(p.max_hp) AS avg_hp, AVG(p.starting_hp) AS avg_starting_hp,
+                   SUM(CASE WHEN p.side='atk' THEN COALESCE(f.atk_rating_delta,0)
+                            ELSE COALESCE(f.def_rating_delta,0) END) AS rating_delta,
+                   MAX(p.damage_dealt) AS max_damage,
+                   (SELECT p2.role FROM arena_participants p2
+                    JOIN arena_fights f2 ON f2.fight_id=p2.fight_id
+                    WHERE p2.login=p.login COLLATE NOCASE AND f2.is_test=0 AND f2.is_bot=0
+                    GROUP BY p2.role ORDER BY COUNT(*) DESC LIMIT 1) AS primary_role
+            FROM arena_participants p
+            JOIN arena_fights f ON f.fight_id=p.fight_id
+            JOIN arena_fight_sides s ON s.fight_id=p.fight_id AND s.side=p.side
+            WHERE {' AND '.join(conditions)}
+            GROUP BY p.login COLLATE NOCASE"""
+        return query, tuple(params)
+
+    def players_page(
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 25,
+        sort: str = "fights",
+        direction: str = "desc",
+        search: str = "",
+    ) -> dict[str, Any]:
+        """Return a bounded page of the global public PvP leaderboard."""
+        page = max(1, min(100_000, int(page)))
+        page_size = max(1, min(100, int(page_size)))
+        sort_key = sort if sort in self.PLAYER_SORT_COLUMNS else "fights"
+        sort_column = self.PLAYER_SORT_COLUMNS[sort_key]
+        order = "ASC" if str(direction).lower() == "asc" else "DESC"
+        direction_value = order.lower()
+        if sort_key in {"login", "display_name", "primary_role"}:
+            order_expression = f"LOWER(COALESCE({sort_column},''))"
+        else:
+            order_expression = f"COALESCE({sort_column},-1)"
+        query, params = self._player_aggregate_query(search)
+        db = self.db.db
+        total = int(db.execute(
+            f"SELECT COUNT(*) FROM ({query}) AS leaderboard", params
+        ).fetchone()[0] or 0)
+        offset = (page - 1) * page_size
+        rows = db.execute(
+            f"SELECT * FROM ({query}) AS leaderboard "
+            f"ORDER BY {order_expression} {order}, fights DESC, login COLLATE NOCASE ASC "
+            "LIMIT ? OFFSET ?",
+            (*params, page_size, offset),
+        ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            for key in ("fights", "wins", "losses", "draws", "kills", "deaths"):
+                item[key] = int(item[key] or 0)
+            items.append(item)
+        pages = max(1, (total + page_size - 1) // page_size)
+        return {
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "pages": pages,
+            "sort": sort_key,
+            "direction": direction_value,
+            "search": str(search or "").strip()[:64],
+        }
+
+    def _player_records(self, limit: int = 5) -> dict[str, list[dict[str, Any]]]:
+        """Build the arena record board from one public-player aggregate query."""
+        query, params = self._player_aggregate_query()
+        rows = [dict(row) for row in self.db.db.execute(query, params).fetchall()]
+        records: dict[str, list[dict[str, Any]]] = {}
+        for field in (
+            "fights", "wins", "win_rate", "damage_dealt", "max_damage",
+            "healing_done", "kills", "rating_delta",
+        ):
+            minimum_fights = 5 if field == "win_rate" else 1
+            candidates = [
+                row for row in rows
+                if int(row.get("fights") or 0) >= minimum_fights and row.get(field) is not None
+            ]
+            # Stable sorting leaves login ascending as the final tie-breaker.
+            candidates.sort(key=lambda row: str(row.get("login") or "").casefold())
+            candidates.sort(key=lambda row: int(row.get("fights") or 0), reverse=True)
+            candidates.sort(key=lambda row: float(row[field]), reverse=True)
+            records[field] = candidates[:max(1, min(10, int(limit)))]
+        return records
+
     def _recent_fights(self, limit: int) -> list[dict[str, Any]]:
         db = self.db.db
         rows = db.execute(
@@ -1138,6 +1274,7 @@ class ArenaModule(BaseModule):
             "class_matchups": matchups,
             "compositions": compositions,
             "squads": squads,
+            "records": self._player_records(),
             "recent_fights": recent_fights,
         }
 

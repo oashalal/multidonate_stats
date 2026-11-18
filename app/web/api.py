@@ -148,6 +148,26 @@ async def module_view(request: Request, module_id: str):
     return await _module_or_404(request, module_id).view_model()
 
 
+@router.get("/modules/arena/players")
+async def arena_players(
+    request: Request,
+    q: str = Query("", max_length=64),
+    page: int = Query(1, ge=1, le=100_000),
+    page_size: int = Query(25, ge=10, le=100),
+    sort: str = Query("fights", max_length=32),
+    direction: str = Query("desc", max_length=4),
+):
+    """Return a paginated, sortable leaderboard of public ranked arena fights."""
+    module = _module_or_404(request, "arena")
+    return module.players_page(
+        page=page,
+        page_size=page_size,
+        sort=sort,
+        direction=direction,
+        search=q,
+    )
+
+
 @router.get("/modules/{module_id}/normalized")
 async def module_normalized(
     request: Request,
