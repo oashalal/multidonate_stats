@@ -1212,6 +1212,9 @@ function guildRankingRow(row) {
   const followers = row.followers_total == null
     ? `—<small class="cell-sub">${row.roster_complete === false ? "состав неполный" : "нет полного набора данных"}</small>`
     : numberText(row.followers_total);
+  const arenaRating = row.arena_rating_total == null
+    ? `—<small class="cell-sub">${numberText(row.players_with_arena_rating)} из ${numberText(row.known_member_count)} с рейтингом</small>`
+    : `${numberText(row.arena_rating_total)}<small class="cell-sub">${numberText(row.players_with_arena_rating)} из ${numberText(row.known_member_count)} участников</small>`;
   const tag = row.tag ? ` <span class="muted">[${escapeHtml(row.tag)}]</span>` : "";
   const listed = row.is_listed === false ? `<small class="cell-sub">Не в текущем каталоге</small>` : "";
   return `<tr>
@@ -1222,6 +1225,7 @@ function guildRankingRow(row) {
     <td>${numberText(row.guild_xp)}</td>
     <td>${numberText(row.member_count)}</td>
     <td>${followers}</td>
+    <td>${arenaRating}</td>
     <td>${numberText(row.activity_windows_7d ?? row.activity_windows)}</td>
     <td>${numberText(row.activity_windows_24h)}</td>
     <td>${numberText(row.active_lots)}</td>
@@ -1347,6 +1351,7 @@ function renderGuildRanking(ranking) {
   if (!sources.mine) unavailable.push("шахта и уровни персонажей");
   if (!sources.chat) unavailable.push("чат");
   if (!sources.twitch) unavailable.push("Twitch");
+  if (!sources.arena) unavailable.push("арена и рейтинги участников");
   const sourceNote = unavailable.length
     ? `Нет данных: ${escapeHtml(unavailable.join(", "))} (соответствующие модули выключены или недоступны).`
     : "Все источники доступны.";
@@ -1355,6 +1360,7 @@ function renderGuildRanking(ranking) {
     ["guild_level", "Уровень гильдии"],
     ["member_count", "Количество участников"],
     ["followers_total", "Сумма фолловеров участников"],
+    ["arena_rating_total", "Суммарный рейтинг участников арены"],
     ["activity_windows_7d", "Суммарная активность участников · 7 дней"],
     ["activity_windows_24h", "Суммарная активность участников · 24 часа"],
     ["active_lots", "Активные лоты аукциона"],
@@ -1384,17 +1390,17 @@ function renderGuildRanking(ranking) {
         <table class="data-table guild-ranking-table">
           <thead><tr>
             <th scope="col">Гильдия</th><th scope="col">Уровень</th><th scope="col">Опыт</th>
-            <th scope="col">Участники</th><th scope="col">Фолловеры Σ</th>
+            <th scope="col">Участники</th><th scope="col">Фолловеры Σ</th><th scope="col">Рейтинг арены Σ</th>
             <th scope="col">Активность Σ · 7 дней</th><th scope="col">Активность Σ · 24 ч</th>
             <th scope="col">Активные лоты</th>
             <th scope="col">Ячейки шахты</th><th scope="col">Сообщения</th><th scope="col">Сумма уровней персонажей Σ</th>
           </tr></thead>
           <tbody data-guild-ranking-rows>
-            ${rows.length ? rows.slice(0, 15).map(guildRankingRow).join("") : '<tr><td colspan="11">Пока нет гильдий. Данные появятся после первого успешного опроса каталога.</td></tr>'}
+            ${rows.length ? rows.slice(0, 15).map(guildRankingRow).join("") : '<tr><td colspan="12">Пока нет гильдий. Данные появятся после первого успешного опроса каталога.</td></tr>'}
           </tbody>
         </table>
       </div>
-      <p class="guild-ranking-note">В таблице показываются первые 15 гильдий после применения поиска и сортировки. Активность — сумма уникальных 30-минутных интервалов участников за скользящие 7 дней и 24 часа. Число участников берётся из публичной карточки; при отсутствии значения используется известный активный состав. Фолловеры суммируются только по полному составу, если проверены все каналы.</p>
+      <p class="guild-ranking-note">В таблице показываются первые 15 гильдий после применения поиска и сортировки. Активность — сумма уникальных 30-минутных интервалов участников за скользящие 7 дней и 24 часа. Рейтинг арены — сумма последних известных рейтингов после боя; под ней указано число участников, вошедших в расчёт. При неполном архиве или составе это сумма по известным участникам, а не по всей гильдии. Число участников берётся из публичной карточки; при отсутствии значения используется известный активный состав. Фолловеры суммируются только по полному составу, если проверены все каналы.</p>
       <p class="guild-ranking-note" data-guild-ranking-sources>${sourceNote} Значение «—» означает, что источник или данные недоступны; ноль означает подтверждённое отсутствие записей.</p>
       <dialog class="guild-detail-dialog" data-guild-dialog aria-labelledby="guild-detail-title">
         <div class="guild-detail-dialog-head">
