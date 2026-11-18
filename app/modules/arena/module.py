@@ -899,8 +899,12 @@ class ArenaModule(BaseModule):
         row = self.db.db.execute(
             """SELECT
                    (SELECT COUNT(*) FROM arena_fights) AS fights,
-                   (SELECT COUNT(DISTINCT login) FROM arena_participants WHERE login IS NOT NULL) AS players,
-                   (SELECT COUNT(*) FROM arena_events) AS events,
+                   (SELECT COUNT(DISTINCT p.login) FROM arena_participants p
+                    JOIN arena_fights f ON f.fight_id=p.fight_id
+                    WHERE p.login IS NOT NULL AND f.is_test=0 AND f.is_bot=0) AS players,
+                   (SELECT COUNT(*) FROM arena_events e
+                    JOIN arena_fights f ON f.fight_id=e.fight_id
+                    WHERE f.is_test=0 AND f.is_bot=0) AS events,
                    (SELECT MAX(fight_id) FROM arena_fights) AS latest_fight_id"""
         ).fetchone()
         base["counts"] = {
@@ -933,7 +937,8 @@ class ArenaModule(BaseModule):
         "kills": "kills",
         "deaths": "deaths",
         "avg_hp": "avg_hp",
-        "avg_starting_hp": "avg_starting_hp",
+        "attack_fights": "attack_fights",
+        "defense_fights": "defense_fights",
         "rating_delta": "rating_delta",
         "max_damage": "max_damage",
     }
@@ -966,7 +971,9 @@ class ArenaModule(BaseModule):
                    SUM(p.healing_done) AS healing_done,
                    AVG(p.healing_done) AS avg_healing,
                    SUM(p.kills) AS kills, SUM(p.deaths) AS deaths,
-                   AVG(p.max_hp) AS avg_hp, AVG(p.starting_hp) AS avg_starting_hp,
+                   AVG(p.max_hp) AS avg_hp,
+                   SUM(CASE WHEN p.side='atk' THEN 1 ELSE 0 END) AS attack_fights,
+                   SUM(CASE WHEN p.side='def' THEN 1 ELSE 0 END) AS defense_fights,
                    SUM(CASE WHEN p.side='atk' THEN COALESCE(f.atk_rating_delta,0)
                             ELSE COALESCE(f.def_rating_delta,0) END) AS rating_delta,
                    MAX(p.damage_dealt) AS max_damage,
@@ -989,10 +996,12 @@ class ArenaModule(BaseModule):
         sort: str = "fights",
         direction: str = "desc",
         search: str = "",
+        min_fights: int = 1,
     ) -> dict[str, Any]:
-        """Return a bounded page of the global public PvP leaderboard."""
+        """Return a filtered page of the global public PvP leaderboard."""
         page = max(1, min(100_000, int(page)))
         page_size = max(1, min(100, int(page_size)))
+        min_fights = max(1, min(100_000, int(min_fights)))
         sort_key = sort if sort in self.PLAYER_SORT_COLUMNS else "fights"
         sort_column = self.PLAYER_SORT_COLUMNS[sort_key]
         order = "ASC" if str(direction).lower() == "asc" else "DESC"
@@ -1003,15 +1012,17 @@ class ArenaModule(BaseModule):
             order_expression = f"COALESCE({sort_column},-1)"
         query, params = self._player_aggregate_query(search)
         db = self.db.db
+        filtered = f"SELECT * FROM ({query}) AS leaderboard WHERE fights >= ?"
         total = int(db.execute(
-            f"SELECT COUNT(*) FROM ({query}) AS leaderboard", params
+            f"SELECT COUNT(*) FROM ({filtered}) AS filtered_leaderboard",
+            (*params, min_fights),
         ).fetchone()[0] or 0)
         offset = (page - 1) * page_size
         rows = db.execute(
-            f"SELECT * FROM ({query}) AS leaderboard "
+            f"SELECT * FROM ({filtered}) AS leaderboard "
             f"ORDER BY {order_expression} {order}, fights DESC, login COLLATE NOCASE ASC "
             "LIMIT ? OFFSET ?",
-            (*params, page_size, offset),
+            (*params, min_fights, page_size, offset),
         ).fetchall()
         items = []
         for row in rows:
@@ -1029,6 +1040,7 @@ class ArenaModule(BaseModule):
             "sort": sort_key,
             "direction": direction_value,
             "search": str(search or "").strip()[:64],
+            "min_fights": min_fights,
         }
 
     def _player_records(self, limit: int = 5) -> dict[str, list[dict[str, Any]]]:
@@ -1108,8 +1120,6 @@ class ArenaModule(BaseModule):
                    (SELECT COUNT(*) FROM arena_fights) AS fights,
                    (SELECT COUNT(DISTINCT login) FROM arena_participants WHERE login IS NOT NULL) AS players,
                    (SELECT COUNT(*) FROM arena_events) AS events,
-                   (SELECT COUNT(*) FROM arena_fights WHERE is_test=1) AS test_fights,
-                   (SELECT COUNT(*) FROM arena_fights WHERE is_bot=1) AS bot_fights,
                    (SELECT COUNT(*) FROM arena_fights WHERE is_test=0 AND is_bot=0) AS ranked_fights,
                    (SELECT AVG(rounds) FROM arena_fights WHERE is_test=0 AND is_bot=0) AS avg_rounds,
                    (SELECT MIN(fight_id) FROM arena_fights) AS first_fight_id,
@@ -1123,9 +1133,6 @@ class ArenaModule(BaseModule):
             "last_scan_at": self.meta_get("last_scan_at"),
         }
         total_fights = int(count["fights"] or 0)
-        test_fights = int(count["test_fights"] or 0)
-        bot_fights = int(count["bot_fights"] or 0)
-
         player_rows = db.execute(
             """SELECT p.login, MAX(p.display_name) AS display_name,
                       COUNT(*) AS fights,
@@ -1138,7 +1145,9 @@ class ArenaModule(BaseModule):
                       SUM(p.healing_done) AS healing_done,
                       AVG(p.healing_done) AS avg_healing,
                       SUM(p.kills) AS kills, SUM(p.deaths) AS deaths,
-                      AVG(p.max_hp) AS avg_hp, AVG(p.starting_hp) AS avg_starting_hp,
+                      AVG(p.max_hp) AS avg_hp,
+                      SUM(CASE WHEN p.side='atk' THEN 1 ELSE 0 END) AS attack_fights,
+                      SUM(CASE WHEN p.side='def' THEN 1 ELSE 0 END) AS defense_fights,
                       SUM(CASE WHEN p.side='atk' THEN COALESCE(f.atk_rating_delta,0)
                                ELSE COALESCE(f.def_rating_delta,0) END) AS rating_delta,
                       MAX(p.damage_dealt) AS max_damage,
@@ -1170,8 +1179,10 @@ class ArenaModule(BaseModule):
                       AVG(p.damage_dealt) AS avg_damage,
                       AVG(p.damage_received) AS avg_damage_received,
                       AVG(p.healing_done) AS avg_healing,
-                      AVG(p.max_hp) AS avg_hp, AVG(p.starting_hp) AS avg_starting_hp,
+                      AVG(p.max_hp) AS avg_hp,
                       AVG(p.level) AS avg_level,
+                      SUM(CASE WHEN p.side='atk' THEN 1 ELSE 0 END) AS attack_appearances,
+                      SUM(CASE WHEN p.side='def' THEN 1 ELSE 0 END) AS defense_appearances,
                       SUM(CASE WHEN p.side='atk' THEN COALESCE(f.atk_rating_delta,0)
                                ELSE COALESCE(f.def_rating_delta,0) END) AS rating_delta
                FROM arena_participants p
@@ -1190,6 +1201,13 @@ class ArenaModule(BaseModule):
             item["draws"] = int(item["draws"] or 0)
             item["win_rate"] = self._win_rate(item["wins"], item["losses"])
             classes.append(item)
+        classes.sort(
+            key=lambda item: (
+                -(item["win_rate"] if item["win_rate"] is not None else -1),
+                -item["appearances"],
+                str(item["role"] or ""),
+            )
+        )
 
         matchup_rows = db.execute(
             """SELECT p.role AS role, opponent.role AS opponent_role,
@@ -1222,6 +1240,7 @@ class ArenaModule(BaseModule):
             """SELECT s.composition_key, COUNT(*) AS fights,
                       SUM(CASE WHEN s.won=1 THEN 1 ELSE 0 END) AS wins,
                       SUM(CASE WHEN s.won=0 THEN 1 ELSE 0 END) AS losses,
+                      SUM(CASE WHEN s.won=2 THEN 1 ELSE 0 END) AS draws,
                       AVG(f.rounds) AS avg_rounds
                FROM arena_fight_sides s JOIN arena_fights f ON f.fight_id=s.fight_id
                WHERE s.composition_key<>'' AND f.is_test=0 AND f.is_bot=0
@@ -1232,6 +1251,7 @@ class ArenaModule(BaseModule):
             item = dict(row)
             item["wins"] = int(item["wins"] or 0)
             item["losses"] = int(item["losses"] or 0)
+            item["draws"] = int(item["draws"] or 0)
             item["fights"] = int(item["fights"] or 0)
             item["win_rate"] = self._win_rate(item["wins"], item["losses"])
             compositions.append(item)
@@ -1240,6 +1260,7 @@ class ArenaModule(BaseModule):
             """SELECT s.roster_key, COUNT(*) AS fights,
                       SUM(CASE WHEN s.won=1 THEN 1 ELSE 0 END) AS wins,
                       SUM(CASE WHEN s.won=0 THEN 1 ELSE 0 END) AS losses,
+                      SUM(CASE WHEN s.won=2 THEN 1 ELSE 0 END) AS draws,
                       AVG(f.rounds) AS avg_rounds
                FROM arena_fight_sides s JOIN arena_fights f ON f.fight_id=s.fight_id
                WHERE s.roster_key<>'' AND f.is_test=0 AND f.is_bot=0
@@ -1251,6 +1272,7 @@ class ArenaModule(BaseModule):
             item["players"] = item.pop("roster_key").split(",")
             item["wins"] = int(item["wins"] or 0)
             item["losses"] = int(item["losses"] or 0)
+            item["draws"] = int(item["draws"] or 0)
             item["fights"] = int(item["fights"] or 0)
             item["win_rate"] = self._win_rate(item["wins"], item["losses"])
             squads.append(item)
@@ -1262,8 +1284,6 @@ class ArenaModule(BaseModule):
             "counts": {
                 "fights": total_fights,
                 "ranked_fights": int(count["ranked_fights"] or 0),
-                "test_fights": test_fights,
-                "bot_fights": bot_fights,
                 "players": int(count["players"] or 0),
                 "events": int(count["events"] or 0),
                 "avg_rounds": round(float(count["avg_rounds"]), 2) if count["avg_rounds"] is not None else None,
@@ -1299,8 +1319,15 @@ class ArenaModule(BaseModule):
                       SUM(p.turns) AS turns, SUM(p.action_count) AS actions,
                       SUM(p.ability_count) AS abilities, SUM(p.revives_given) AS revives,
                       SUM(p.phoenix_count) AS phoenix, SUM(p.skeletons_summoned) AS skeletons,
-                      AVG(p.max_hp) AS avg_hp, AVG(p.starting_hp) AS avg_starting_hp,
+                      AVG(p.max_hp) AS avg_hp,
                       AVG(f.rounds) AS avg_rounds,
+                      SUM(CASE WHEN p.side='atk' THEN 1 ELSE 0 END) AS attack_fights,
+                      SUM(CASE WHEN p.side='def' THEN 1 ELSE 0 END) AS defense_fights,
+                      (SELECT p2.level FROM arena_participants p2
+                       JOIN arena_fights f2 ON f2.fight_id=p2.fight_id
+                       WHERE p2.login=p.login COLLATE NOCASE AND p2.level IS NOT NULL
+                         AND f2.is_test=0 AND f2.is_bot=0
+                       ORDER BY COALESCE(f2.at_ms,0) DESC,f2.fight_id DESC LIMIT 1) AS level,
                       SUM(CASE WHEN p.side='atk' THEN COALESCE(f.atk_rating_delta,0)
                                ELSE COALESCE(f.def_rating_delta,0) END) AS rating_delta,
                       MAX(p.damage_dealt) AS max_damage,
@@ -1327,9 +1354,12 @@ class ArenaModule(BaseModule):
             """SELECT p.role,COUNT(*) AS fights,
                       SUM(CASE WHEN s.won=1 THEN 1 ELSE 0 END) AS wins,
                       SUM(CASE WHEN s.won=0 THEN 1 ELSE 0 END) AS losses,
+                      SUM(CASE WHEN s.won=2 THEN 1 ELSE 0 END) AS draws,
                       AVG(p.damage_dealt) AS avg_damage,AVG(p.healing_done) AS avg_healing,
-                      AVG(p.max_hp) AS avg_hp,AVG(p.starting_hp) AS avg_starting_hp,
+                      AVG(p.max_hp) AS avg_hp,
                       AVG(p.level) AS avg_level,
+                      SUM(CASE WHEN p.side='atk' THEN 1 ELSE 0 END) AS attack_fights,
+                      SUM(CASE WHEN p.side='def' THEN 1 ELSE 0 END) AS defense_fights,
                       SUM(CASE WHEN p.side='atk' THEN COALESCE(f.atk_rating_delta,0)
                                ELSE COALESCE(f.def_rating_delta,0) END) AS rating_delta
                FROM arena_participants p
@@ -1345,8 +1375,16 @@ class ArenaModule(BaseModule):
             item["fights"] = int(item["fights"] or 0)
             item["wins"] = int(item["wins"] or 0)
             item["losses"] = int(item["losses"] or 0)
+            item["draws"] = int(item["draws"] or 0)
             item["win_rate"] = self._win_rate(item["wins"], item["losses"])
             roles.append(item)
+        roles.sort(
+            key=lambda item: (
+                -(item["win_rate"] if item["win_rate"] is not None else -1),
+                -item["fights"],
+                str(item["role"] or ""),
+            )
+        )
 
         action_rows = db.execute(
             """SELECT a.action_code,a.action_name,a.event_type,SUM(a.uses) AS uses,
@@ -1374,7 +1412,8 @@ class ArenaModule(BaseModule):
                )
                SELECT login,MAX(display_name) AS display_name,COUNT(*) AS fights,
                       SUM(CASE WHEN won=1 THEN 1 ELSE 0 END) AS wins,
-                      SUM(CASE WHEN won=0 THEN 1 ELSE 0 END) AS losses
+                      SUM(CASE WHEN won=0 THEN 1 ELSE 0 END) AS losses,
+                      SUM(CASE WHEN won=2 THEN 1 ELSE 0 END) AS draws
                FROM pairs GROUP BY login COLLATE NOCASE
                ORDER BY fights DESC,wins DESC,login LIMIT 30""",
             (normalized,),
@@ -1385,6 +1424,7 @@ class ArenaModule(BaseModule):
             item["fights"] = int(item["fights"] or 0)
             item["wins"] = int(item["wins"] or 0)
             item["losses"] = int(item["losses"] or 0)
+            item["draws"] = int(item["draws"] or 0)
             item["win_rate"] = self._win_rate(item["wins"], item["losses"])
             opponents.append(item)
 

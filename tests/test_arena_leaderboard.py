@@ -67,6 +67,7 @@ def make_module():
     )
     module = ArenaModule.__new__(ArenaModule)
     module.db = SimpleNamespace(db=connection)
+    module.ctx = SimpleNamespace(performance_metrics=None)
     return module
 
 
@@ -78,6 +79,22 @@ def test_leaderboard_sorts_and_paginates_all_players():
     assert page_one["items"][0]["login"] == "alpha"
     assert page_two["items"][0]["login"] == "beta"
     assert page_one["pages"] == 2
+    assert page_one["items"][0]["attack_fights"] == 8
+    assert page_one["items"][0]["defense_fights"] == 0
+    assert page_two["items"][0]["attack_fights"] == 0
+    assert page_two["items"][0]["defense_fights"] == 8
+
+
+def test_minimum_fights_filter_is_applied_before_pagination():
+    module = make_module()
+    below_threshold = module.players_page(search="alpha", min_fights=9, page_size=10)
+    at_threshold = module.players_page(search="alpha", min_fights=8, page_size=10)
+
+    assert below_threshold["total"] == 0
+    assert below_threshold["items"] == []
+    assert below_threshold["min_fights"] == 9
+    assert at_threshold["total"] == 1
+    assert at_threshold["items"][0]["login"] == "alpha"
 
 
 def test_leaderboard_search_is_parameterized_and_excludes_test_and_bot_fights():
@@ -127,8 +144,62 @@ def test_public_api_route_delegates_to_arena_leaderboard():
         app=SimpleNamespace(state=SimpleNamespace(module_registry=Registry()))
     )
     response = asyncio.run(
-        arena_players(request, q="alpha", page=1, page_size=10, sort="damage_dealt", direction="desc")
+        arena_players(request, q="alpha", page=1, page_size=10, sort="damage_dealt", direction="desc", min_fights=5)
     )
     assert response["total"] == 1
     assert response["items"][0]["login"] == "alpha"
     assert response["sort"] == "damage_dealt"
+    assert response["min_fights"] == 5
+
+def test_player_profile_uses_latest_public_level_and_counts_attack_and_defence():
+    import asyncio
+
+    module = make_module()
+    db = module.db.db
+    for column, definition in (
+        ("at_ms", "INTEGER DEFAULT 0"),
+        ("at_utc", "TEXT"),
+        ("kind", "TEXT"),
+        ("atk_name", "TEXT"),
+        ("def_name", "TEXT"),
+        ("winner", "TEXT"),
+        ("rounds", "INTEGER"),
+        ("why", "TEXT"),
+        ("atk_hp", "REAL"),
+        ("def_hp", "REAL"),
+    ):
+        db.execute(f"ALTER TABLE arena_fights ADD COLUMN {column} {definition}")
+    for column, definition in (
+        ("level", "INTEGER"),
+        ("line", "INTEGER"),
+        ("final_fell", "INTEGER"),
+        ("gear_json", "TEXT"),
+        ("look_json", "TEXT"),
+        ("hits", "INTEGER DEFAULT 0"),
+        ("hits_landed", "INTEGER DEFAULT 0"),
+        ("critical_hits", "INTEGER DEFAULT 0"),
+        ("dodges", "INTEGER DEFAULT 0"),
+        ("turns", "INTEGER DEFAULT 0"),
+        ("action_count", "INTEGER DEFAULT 0"),
+        ("ability_count", "INTEGER DEFAULT 0"),
+        ("revives_given", "INTEGER DEFAULT 0"),
+        ("phoenix_count", "INTEGER DEFAULT 0"),
+        ("skeletons_summoned", "INTEGER DEFAULT 0"),
+        ("healing_received", "REAL DEFAULT 0"),
+    ):
+        db.execute(f"ALTER TABLE arena_participants ADD COLUMN {column} {definition}")
+    db.execute("""
+        CREATE TABLE arena_participant_actions (
+            fight_id INTEGER, unit_key TEXT, login TEXT, event_type TEXT,
+            action_code TEXT, action_name TEXT, uses INTEGER, damage REAL, healing REAL
+        )
+    """)
+    db.execute("UPDATE arena_fights SET at_ms=fight_id * 1000")
+    db.execute("UPDATE arena_participants SET level=CASE WHEN login='alpha' THEN fight_id + 4 ELSE fight_id + 2 END")
+
+    profile = asyncio.run(module.player_profile("alpha"))
+
+    assert profile["available"] is True
+    assert profile["stats"]["level"] == 12
+    assert profile["stats"]["attack_fights"] == 8
+    assert profile["stats"]["defense_fights"] == 0
