@@ -70,6 +70,7 @@ def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
     mine_metrics = _guild_source_metrics(request, "mine", logins)
     chat_metrics = _guild_source_metrics(request, "chat", logins)
     twitch_metrics = _guild_source_metrics(request, "twitch", logins)
+    arena_metrics = _guild_source_metrics(request, "arena", logins)
 
     def member_sum(metrics, members: list[str], key: str):
         if metrics is None:
@@ -85,6 +86,13 @@ def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
             if mine_metrics is not None
             and (metrics := mine_metrics.get(login))
             and metrics.get("player_level") is not None
+        ]
+        known_arena_ratings = [
+            int(metrics["arena_rating"])
+            for login in members
+            if arena_metrics is not None
+            and (metrics := arena_metrics.get(login))
+            and metrics.get("arena_rating") is not None
         ]
         official_count = guild.get("member_count")
         items.append({
@@ -106,6 +114,8 @@ def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
             "chat_messages": member_sum(chat_metrics, members, "chat_messages"),
             "total_player_levels": sum(known_levels) if known_levels else None,
             "players_with_level": len(known_levels),
+            "arena_rating_total": sum(known_arena_ratings) if known_arena_ratings else None,
+            "players_with_arena_rating": len(known_arena_ratings),
             "followers_total": _guild_followers_total(
                 twitch_metrics, members, guild["roster_complete"]
             ),
@@ -118,6 +128,7 @@ def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
             "mine": mine_metrics is not None,
             "chat": chat_metrics is not None,
             "twitch": twitch_metrics is not None,
+            "arena": arena_metrics is not None,
         },
     }
 

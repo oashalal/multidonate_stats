@@ -41,24 +41,27 @@ function rankingRows() {
   return [
     {
       guild_id: "1", name: "Alpha", tag: "ALP", guild_level: 8, guild_xp: 100,
-      member_count: 2, followers_total: 450, roster_complete: true,
+      member_count: 2, known_member_count: 2, followers_total: 450, roster_complete: true,
       activity_windows: 12, activity_windows_7d: 12, activity_windows_24h: 6,
       active_lots: 1, mine_cells: 4,
       chat_messages: 5, total_player_levels: 17, players_with_level: 2,
+      arena_rating_total: 2500, players_with_arena_rating: 2,
     },
     {
       guild_id: "2", name: "Beta", tag: null, guild_level: 5, guild_xp: 50,
-      member_count: 3, followers_total: null, roster_complete: true,
+      member_count: 3, known_member_count: 3, followers_total: null, roster_complete: true,
       activity_windows: 8, activity_windows_7d: 8, activity_windows_24h: 9,
       active_lots: 10, mine_cells: 2,
       chat_messages: 9, total_player_levels: null, players_with_level: 0,
+      arena_rating_total: null, players_with_arena_rating: 0,
     },
     {
       guild_id: "3", name: "Gamma", tag: null, guild_level: 2, guild_xp: 5,
-      member_count: 1, followers_total: 120, roster_complete: true,
+      member_count: 1, known_member_count: 1, followers_total: 120, roster_complete: true,
       activity_windows: 2, activity_windows_7d: 2, activity_windows_24h: 1,
       active_lots: 0, mine_cells: 0,
       chat_messages: 0, total_player_levels: 4, players_with_level: 1,
+      arena_rating_total: 900, players_with_arena_rating: 1,
     },
   ];
 }
@@ -78,6 +81,9 @@ test("guild ranking appears above membership history and escapes names", () => {
   assert.ok(html.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
   assert.ok(!html.includes('<img src=x'));
   assert.ok(html.includes("Сумма уровней персонажей"));
+  assert.ok(html.includes("Суммарный рейтинг участников арены"));
+  assert.ok(html.includes("Рейтинг арены Σ"));
+  assert.ok(html.includes("2 из 2 участников"));
   assert.ok(html.includes("ячейки"));
 });
 
@@ -151,6 +157,15 @@ test("guild ranking sort changes metric and direction while keeping nulls last",
   select.value = "member_count";
   listeners["select:change"]();
   assert.ok(tbody.innerHTML.indexOf("Beta") < tbody.innerHTML.indexOf("Alpha"));
+
+  select.value = "arena_rating_total";
+  listeners["select:change"]();
+  assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Gamma"));
+  assert.ok(tbody.innerHTML.indexOf("Gamma") < tbody.innerHTML.indexOf("Beta"));
+
+  listeners["button:click"]();
+  assert.ok(tbody.innerHTML.indexOf("Gamma") < tbody.innerHTML.indexOf("Alpha"));
+  assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Beta"));
 });
 
 test("guild ranking filters by name and tag and shows only the first 15 sorted rows", () => {

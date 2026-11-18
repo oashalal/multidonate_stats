@@ -218,7 +218,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
 
                     self.assertEqual(result["sources"], {
                         "activity": True, "auction": True, "mine": True, "chat": True,
-                        "twitch": True,
+                        "twitch": True, "arena": True,
                     })
                     self.assertEqual(rows["1"]["activity_windows_7d"], 3)
                     self.assertEqual(rows["1"]["activity_windows_24h"], 2)
@@ -228,6 +228,8 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     self.assertEqual(rows["1"]["chat_messages"], 3)
                     self.assertEqual(rows["1"]["total_player_levels"], 8)
                     self.assertEqual(rows["1"]["players_with_level"], 1)
+                    self.assertEqual(rows["1"]["arena_rating_total"], 1920)
+                    self.assertEqual(rows["1"]["players_with_arena_rating"], 2)
                     self.assertEqual(rows["1"]["guild_level"], 8)
                     self.assertEqual(rows["1"]["guild_xp"], 12000)
                     self.assertEqual(rows["1"]["member_count"], 2)
@@ -260,6 +262,8 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     self.assertEqual(rows["2"]["chat_messages"], 3)
                     self.assertEqual(rows["2"]["total_player_levels"], 10)
                     self.assertEqual(rows["2"]["players_with_level"], 1)
+                    self.assertEqual(rows["2"]["arena_rating_total"], 885)
+                    self.assertEqual(rows["2"]["players_with_arena_rating"], 1)
                     # A still-pending Twitch lookup keeps the whole guild total unknown.
                     self.assertIsNone(rows["2"]["followers_total"])
 
@@ -268,6 +272,12 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     self.assertFalse(without_auction["sources"]["auction"])
                     self.assertIsNone(without_auction["items"][0]["active_lots"])
                     self.assertEqual(without_auction["items"][0]["followers_total"], 125)
+
+                    modules["arena"].enabled = False
+                    without_arena = _guild_ranking(request, modules["guilds"])
+                    self.assertFalse(without_arena["sources"]["arena"])
+                    self.assertIsNone(without_arena["items"][0]["arena_rating_total"])
+                    self.assertEqual(without_arena["items"][0]["players_with_arena_rating"], 0)
                 finally:
                     for module in reversed(list(modules.values())):
                         await module.close()

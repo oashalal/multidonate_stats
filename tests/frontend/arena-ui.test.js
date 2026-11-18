@@ -80,6 +80,11 @@ test("arena player profile renders performance, opponents and fight history", ()
   assert.ok(html.includes("Ур. 19"));
   assert.ok(html.includes("Атака / защита"));
   assert.ok(html.includes("Классы игрока"));
+  assert.ok(html.includes('class="arena-data-table arena-profile-compact-table arena-profile-actions-table"'));
+  assert.ok(html.includes('class="arena-data-table arena-profile-compact-table arena-profile-opponents-table"'));
+  const css = fs.readFileSync(path.join(__dirname, "../../app/web/static/arena.css"), "utf8");
+  assert.ok(css.includes(".arena-profile-compact-scroll { width: fit-content; max-width: 100%; }"));
+  assert.ok(css.includes("width: max-content;\n  min-width: 0;\n  table-layout: auto;"));
   assert.ok(html.includes("Fireball"));
   assert.ok(html.includes("История боёв"));
   assert.ok(html.includes('data-player="rival"'));
