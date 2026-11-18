@@ -230,17 +230,45 @@ test("guild detail shows each member's activity measure", () => {
     },
     known_member_count: 2,
     followers_total: 100,
-    sources: { twitch: true },
+    sources: { twitch: true, arena: true },
     members: [
-      { login: "active", display_name: "Active", role: "member", activity_windows: 7, activity_windows_7d: 7, activity_windows_24h: 4, followers: 100 },
-      { login: "quiet", display_name: "Quiet", role: "member", activity_windows: 1, activity_windows_7d: 1, activity_windows_24h: 0, followers: 0 },
+      { login: "active", display_name: "Active", role: "member", activity_windows: 7, activity_windows_7d: 7, activity_windows_24h: 4, followers: 100, arena_rating: 1540, arena_rating_at_ms: 1795000000000 },
+      { login: "quiet", display_name: "Quiet", role: "member", activity_windows: 1, activity_windows_7d: 1, activity_windows_24h: 0, followers: 0, arena_rating: null, arena_rating_at_ms: null },
     ],
   });
 
   assert.ok(html.includes("Активность · 7 дней"));
   assert.ok(html.includes("Активность · 24 часа"));
+  assert.ok(html.includes("Рейтинг арены"));
+  assert.ok(html.includes('data-guild-member-sort'));
+  assert.ok(html.includes('option value="arena_rating">Рейтингу арены'));
+  assert.ok(html.replace(/[\s\u00a0\u202f]/g, "").includes("1540"));
+  assert.ok(html.includes("после боя"));
+  assert.ok(html.includes("последнего сохранённого рейтингового боя"));
   assert.ok(html.includes("уникальных интервалов"));
   assert.ok(html.includes(">7<"));
   assert.ok(html.includes(">1<"));
-  assert.ok(html.includes("Сначала самые активные"));
+  assert.ok(html.includes("Можно сортировать по рейтингу арены"));
+});
+
+test("guild members sort by latest arena rating and keep unknown ratings last", () => {
+  const app = loadApp();
+  const members = [
+    { login: "unknown", arena_rating: null, activity_windows_7d: 20 },
+    { login: "low", arena_rating: 900, activity_windows_7d: 1 },
+    { login: "high", arena_rating: 1600, activity_windows_7d: 2 },
+  ];
+
+  assert.deepEqual(
+    Array.from(app.sortGuildMembers(members, "arena_rating", "desc"), member => member.login),
+    ["high", "low", "unknown"],
+  );
+  assert.deepEqual(
+    Array.from(app.sortGuildMembers(members, "arena_rating", "asc"), member => member.login),
+    ["low", "high", "unknown"],
+  );
+  assert.deepEqual(
+    Array.from(app.sortGuildMembers(members, "activity_windows_7d"), member => member.login),
+    ["unknown", "high", "low"],
+  );
 });

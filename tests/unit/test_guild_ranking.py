@@ -13,6 +13,7 @@ from app.core.module import ModuleContext
 from app.core.utils import utc_now
 from app.modules.auction.module import AuctionModule
 from app.modules.chat.module import ChatModule
+from app.modules.arena.module import ArenaModule
 from app.modules.guilds.module import GuildsModule
 from app.modules.mine.module import MineModule
 from app.modules.twitch.module import TwitchModule
@@ -41,6 +42,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                 )
                 modules = {
                     "guilds": GuildsModule(context),
+                    "arena": ArenaModule(context),
                     "auction": AuctionModule(context),
                     "mine": MineModule(context),
                     "chat": ChatModule(context),
@@ -155,6 +157,54 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                         )
                     chat_db.commit()
 
+                    arena_db = modules["arena"].db.db
+                    for fight_id, at_ms, is_test, is_bot in (
+                        (100, 1000, 0, 0),
+                        (101, 1100, 0, 0),
+                        (102, 1300, 0, 0),
+                        (103, 1500, 1, 0),
+                        (104, 1600, 0, 1),
+                        (105, 1400, 0, 0),
+                    ):
+                        arena_db.execute(
+                            """INSERT INTO arena_fights(
+                                   fight_id,kind,at_ms,is_test,is_bot,payload_json,received_at
+                               ) VALUES(?, 'duel', ?, ?, ?, '{}', ?)""",
+                            (fight_id, at_ms, is_test, is_bot, now),
+                        )
+                    for fight_id, side, login, rating_from, rating_delta in (
+                        (100, "atk", "alice", 1000, 10),
+                        (101, "def", "bob", 900, -15),
+                        (102, "def", "alice", 1010, 25),
+                        (103, "atk", "alice", 9000, 1000),
+                        (104, "def", "bob", 8000, 1000),
+                        (105, "atk", "carol", 700, None),
+                    ):
+                        arena_db.execute(
+                            """INSERT INTO arena_fight_sides(
+                                   fight_id,side,rating_from,rating_delta
+                               ) VALUES(?,?,?,?)""",
+                            (fight_id, side, rating_from, rating_delta),
+                        )
+                        arena_db.execute(
+                            """INSERT INTO arena_participants(
+                                   fight_id,unit_key,side,login,display_name
+                               ) VALUES(?,?,?,?,?)""",
+                            (fight_id, f"unit-{fight_id}", side, login, login.title()),
+                        )
+                    arena_db.commit()
+
+                    arena_ratings = modules["arena"].guild_member_metrics(
+                        {"ALICE", "Bob", "carol", "unknown"}
+                    )
+                    self.assertEqual(arena_ratings["alice"]["arena_rating"], 1035)
+                    self.assertEqual(arena_ratings["alice"]["arena_rating_at_ms"], 1300)
+                    self.assertEqual(arena_ratings["bob"]["arena_rating"], 885)
+                    self.assertEqual(arena_ratings["bob"]["arena_rating_at_ms"], 1100)
+                    self.assertIsNone(arena_ratings["carol"]["arena_rating"])
+                    self.assertEqual(arena_ratings["carol"]["arena_rating_at_ms"], 1400)
+                    self.assertNotIn("unknown", arena_ratings)
+
                     request = SimpleNamespace(
                         app=SimpleNamespace(
                             state=SimpleNamespace(
@@ -194,6 +244,13 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     )
                     self.assertEqual(card["members"][0]["followers"], 125)
                     self.assertEqual(card["members"][1]["followers"], 0)
+                    card_ratings = {
+                        member["login"]: (member["arena_rating"], member["arena_rating_at_ms"])
+                        for member in card["members"]
+                    }
+                    self.assertEqual(card_ratings["alice"], (1035, 1300))
+                    self.assertEqual(card_ratings["bob"], (885, 1100))
+                    self.assertTrue(card["sources"]["arena"])
 
                     self.assertEqual(rows["2"]["activity_windows_7d"], 1)
                     self.assertEqual(rows["2"]["activity_windows_24h"], 1)

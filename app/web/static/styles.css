@@ -623,6 +623,13 @@ a.twitch-chip:hover { background: rgba(145,70,255,.28); }
 .guild-detail-members-head { margin: 8px 0 0; }
 .guild-detail-members-head h3 { margin: 0; font-size: 14px; }
 .guild-detail-members-head p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
+.guild-detail-members-controls { display: flex; align-items: center; justify-content: flex-end; margin: -5px 0 0; }
+.guild-detail-members-controls label { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 10px; }
+.guild-detail-members-controls select {
+  min-height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: #0f1620; color: var(--text); font: inherit; font-size: 11px;
+}
+.guild-detail-members-controls select:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
 @media (max-width: 640px) {
   .guild-ranking-controls input { width: 100%; min-width: 0; }
   .guild-ranking-search-label { flex: 1 1 100%; }

@@ -203,6 +203,7 @@ def guild_detail(request: Request, guild_id: str):
     members = profile["members"]
     logins = {str(member["login"]).casefold() for member in members}
     twitch_metrics = _guild_source_metrics(request, "twitch", logins)
+    arena_metrics = _guild_source_metrics(request, "arena", logins)
     activity_now = datetime.now(timezone.utc)
     activity_7d = request.app.state.core_db.get_activity_windows_for_logins(
         logins,
@@ -224,6 +225,9 @@ def guild_detail(request: Request, guild_id: str):
         member["activity_windows_24h"] = int(activity_24h.get(login, 0))
         # Keep the previous response field as an alias for the weekly value.
         member["activity_windows"] = member["activity_windows_7d"]
+        arena_member = arena_metrics.get(login, {}) if arena_metrics is not None else {}
+        member["arena_rating"] = arena_member.get("arena_rating")
+        member["arena_rating_at_ms"] = arena_member.get("arena_rating_at_ms")
 
     # Weekly activity is the primary order, with daily activity as the secondary
     # signal. Role and login keep the ordering deterministic on a full tie.
@@ -237,7 +241,11 @@ def guild_detail(request: Request, guild_id: str):
     profile["followers_total"] = _guild_followers_total(
         twitch_metrics, list(logins), profile["guild"]["roster_complete"]
     )
-    profile["sources"] = {"twitch": twitch_metrics is not None, "activity": True}
+    profile["sources"] = {
+        "twitch": twitch_metrics is not None,
+        "activity": True,
+        "arena": arena_metrics is not None,
+    }
     return profile
 
 
