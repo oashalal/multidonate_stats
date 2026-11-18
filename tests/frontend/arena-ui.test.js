@@ -1,0 +1,77 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function loadArenaUI() {
+  const source = fs.readFileSync(path.join(__dirname, "../../app/web/static/arena-ui.js"), "utf8");
+  const sandbox = { window: {}, Intl, Date, Number, Math, Array, String, URLSearchParams, setTimeout, clearTimeout };
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox, { filename: "arena-ui.js" });
+  return sandbox.window.arenaUI;
+}
+
+const sample = {
+  counts: { fights: 42, ranked_fights: 37, players: 3, events: 510, avg_rounds: 4.2, test_fights: 3, bot_fights: 2 },
+  coverage: { first_fight_id: 100, latest_fight_id: 141, next_fight_id: 142, last_scan_at: "2026-11-17T12:00:00Z" },
+  players: [],
+  classes: [{ role: "mage", appearances: 12, players: 4, wins: 7, losses: 5, win_rate: 58.33, avg_damage: 120, avg_healing: 4, avg_hp: 800, avg_level: 9, rating_delta: 12 }],
+  class_matchups: [{ role: "mage", opponent_role: "warrior", matchups: 8, wins: 5, losses: 3, win_rate: 62.5, avg_damage: 125, avg_healing: 3 }],
+  squads: [{ players: ["alpha", "beta"], fights: 4, wins: 3, losses: 1, win_rate: 75, avg_rounds: 5 }],
+  compositions: [{ composition_key: "magex1|warriorx1", fights: 5, wins: 3, losses: 2, win_rate: 60, avg_rounds: 4 }],
+  records: { fights: [{ login: "alpha", display_name: "Alpha", fights: 20 }], wins: [], win_rate: [], damage_dealt: [], max_damage: [], healing_done: [], kills: [], rating_delta: [] },
+};
+
+test("arena overview has four separate analytics tabs and a paginated sortable players table", () => {
+  const ui = loadArenaUI();
+  const html = ui.render(sample);
+  for (const tab of ["players", "records", "classes", "squads"]) {
+    assert.ok(html.includes(`data-arena-tab="${tab}"`), `missing ${tab} tab`);
+    assert.ok(html.includes(`data-arena-panel="${tab}"`), `missing ${tab} panel`);
+  }
+  assert.ok(html.includes("data-arena-player-tbody"));
+  assert.ok(html.includes("data-arena-pagination"));
+  for (const field of [
+    "display_name", "login", "primary_role", "fights", "wins", "losses", "draws",
+    "win_rate", "damage_dealt", "avg_damage", "damage_received", "healing_done",
+    "avg_healing", "kills", "deaths", "avg_hp", "avg_starting_hp", "max_damage", "rating_delta",
+  ]) assert.ok(html.includes(`data-arena-sort=\"${field}\"`), `missing sortable field ${field}`);
+  assert.ok(html.includes("Рекорды арены"));
+  assert.ok(html.includes("Популярные матчапы"));
+  assert.ok(html.includes("Рейтинг отрядов"));
+});
+
+test("arena analytics escapes player names and does not interpret external labels as markup", () => {
+  const ui = loadArenaUI();
+  const html = ui.render({ ...sample, records: { ...sample.records, fights: [{ login: "evil", display_name: "<img src=x onerror=alert(1)>", fights: 4 }] } });
+  assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+  assert.ok(!html.includes("<img src=x"));
+});
+
+test("arena player profile renders performance, opponents and fight history", () => {
+  const ui = loadArenaUI();
+  const html = ui.renderProfile({
+    available: true,
+    stats: { fights: 10, wins: 6, losses: 3, draws: 1, win_rate: 66.67, damage_dealt: 1200, damage_received: 800, healing_done: 100, healing_received: 30, kills: 8, deaths: 4, critical_hits: 5, dodges: 7, abilities: 12, actions: 22, hits_landed: 15, hits: 25, avg_rounds: 4.5, max_damage: 250, rating_delta: 18 },
+    roles: [{ role: "mage", fights: 10, wins: 6, losses: 3, win_rate: 66.67, avg_damage: 120, avg_healing: 10, rating_delta: 18 }],
+    actions: [{ action_name: "Fireball", event_type: "act", uses: 5, damage: 300, healing: 0 }],
+    opponents: [{ login: "rival", display_name: "Rival", fights: 2, wins: 1, losses: 1, win_rate: 50 }],
+    fights: [{ fight_id: 42, at: 1795000000000, result: "win", role: "mage", my_rating_delta: 5, damage_dealt: 250, damage_received: 80, healing_done: 10, kills: 2, deaths: 0, opponents: ["rival"] }],
+  });
+  assert.ok(html.includes("Результаты боёв"));
+  assert.ok(html.includes("Классы игрока"));
+  assert.ok(html.includes("Fireball"));
+  assert.ok(html.includes("История боёв"));
+  assert.ok(html.includes('data-player="rival"'));
+  assert.ok(html.includes("+18"));
+});
+
+test("numeric formatters handle missing and malformed values without NaN", () => {
+  const ui = loadArenaUI();
+  assert.equal(ui.number(null), "—");
+  assert.equal(ui.number("not a number"), "—");
+  assert.equal(ui.percent(50), "50%");
+});
