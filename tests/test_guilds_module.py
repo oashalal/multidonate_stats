@@ -243,5 +243,117 @@ class GuildsModuleTests(unittest.TestCase):
         asyncio.run(run())
 
 
+
+    def test_player_hero_uses_transient_tid_and_filters_the_payload(self):
+        detail = {
+            "ok": True,
+            "guild": {"id": 10, "name": "Wolves", "count": 1},
+            "members": [{
+                "login": "alice", "name": "Alice", "role": "member",
+                "tid": 123456789, "pending": True,
+            }],
+            "me": {"login": "collector_only"},
+        }
+        hero_payload = {
+            "ok": True, "tid": 123456789, "private": "drop",
+            "hero": {
+                "name": "alice", "role": "legionary", "roleName": "Легионер",
+                "level": 8, "power": 321,
+                "st": {"hp": 100, "atk": 20, "mag": 3, "def": 10, "secret": 999},
+                "items": [{
+                    "id": "test_sword", "name": "Клинок +2", "slot": "weapon",
+                    "rarity": "rare", "en": 2, "baseName": "Клинок",
+                    "stats": {"atk": 5, "crit": 2, "secret": 99},
+                    "look": {"weapon": "sword", "secret": "drop"},
+                }],
+                "sk": {
+                    "c": "legionary", "lv": 8,
+                    "t": {"leg_a_edge": 2, "secret_node": 9},
+                    "tree": {
+                        "id": "legionary", "name": "Легионер", "color": "#d9534f",
+                        "branches": [{
+                            "id": "blade", "name": "Клинок", "icon": "⚔",
+                            "nodes": [{
+                                "id": "leg_a_edge", "name": "Закалка клинка",
+                                "max": 5, "req": 0, "kind": "key", "secret": True,
+                            }],
+                        }],
+                    },
+                },
+                "ab": {
+                    "ab": {
+                        "id": "leg_cry", "name": "Боевой клич", "icon": "📯",
+                        "text": "Команда наносит больше урона", "br": "veteran",
+                        "bi": 2, "secret": "drop",
+                    },
+                },
+                "look": {
+                    "eyes": "jack", "hat": "crown", "color": "#7b3fe4",
+                    "blush": True, "acc": ["cape"], "secret": "drop",
+                },
+                "gear": {"w": "sword", "wr": "epic", "secret": "drop"},
+                "unexpected": "drop",
+            },
+        }
+
+        def responder(path, params):
+            if path == "/api/guilds/guild":
+                self.assertEqual(params, {"id": "10"})
+                return detail
+            if path == "/api/guilds/hero":
+                self.assertEqual(params, {"tid": "123456789", "guild": "10"})
+                return hero_payload
+            raise AssertionError(f"Unexpected endpoint: {path}")
+
+        async def run():
+            ctx, api = self.context(responder)
+            module = GuildsModule(ctx)
+            await module.initialize()
+            await module._ingest_detail("10", detail)
+            result = await module.player_hero("alice")
+
+            self.assertEqual(result["name"], "alice")
+            self.assertEqual(result["power"], 321)
+            self.assertEqual(result["st"], {"hp": 100, "atk": 20, "mag": 3, "def": 10})
+            self.assertEqual(result["items"][0]["stats"], {"atk": 5, "crit": 2})
+            self.assertEqual(result["sk"]["t"], {"leg_a_edge": 2})
+            self.assertEqual(result["sk"]["tree"]["branches"][0]["nodes"][0]["kind"], "key")
+            self.assertEqual(result["ab"]["ab"]["name"], "Боевой клич")
+            encoded = json.dumps(result, ensure_ascii=False)
+            for forbidden in ("123456789", "tid", "pending", "collector_only", "secret", "unexpected"):
+                self.assertNotIn(forbidden, encoded)
+            self.assertEqual([path for path, _ in api.calls], [
+                "/api/guilds/guild", "/api/guilds/hero",
+            ])
+
+            module.db.db.execute(
+                "UPDATE guild_memberships SET active=0 WHERE guild_id='10' AND login='alice'"
+            )
+            module.db.db.commit()
+            api.calls.clear()
+            self.assertIsNone(await module.player_hero("alice"))
+            self.assertEqual(api.calls, [])
+            await module.close()
+
+        asyncio.run(run())
+
+    def test_player_hero_requires_a_numeric_tid_from_the_live_roster(self):
+        detail = {
+            "ok": True,
+            "guild": {"id": 10, "name": "Wolves", "count": 1},
+            "members": [{"login": "alice", "role": "member", "tid": "internal-1"}],
+        }
+
+        async def run():
+            ctx, api = self.context(lambda path, params: detail)
+            module = GuildsModule(ctx)
+            await module.initialize()
+            await module._ingest_detail("10", detail)
+            self.assertIsNone(await module.player_hero("alice"))
+            self.assertEqual([path for path, _ in api.calls], ["/api/guilds/guild"])
+            await module.close()
+
+        asyncio.run(run())
+
 if __name__ == "__main__":
     unittest.main()
