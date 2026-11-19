@@ -348,6 +348,43 @@ class GuildsModuleTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_guild_hero_current_state_is_removed_when_guild_disappears_from_index(self):
+        async def run():
+            ctx, _ = self.context(lambda *_: {})
+            module = GuildsModule(ctx)
+            await module.initialize()
+            await module._save_index({
+                "ok": True, "guilds": [{"id": 10, "name": "Wolves", "count": 1}],
+            })
+            await module._ingest_detail("10", {
+                "ok": True, "guild": {"id": 10, "name": "Wolves", "count": 1},
+                "members": [{"login": "alice", "name": "Alice", "role": "member"}],
+            })
+            module._store_hero_state("10", "alice", "Alice", {
+                "name": "alice", "level": 4, "power": 50,
+                "items": [{
+                    "id": "hat", "name": "Шапка +2", "baseName": "Шапка",
+                    "slot": "helmet", "rarity": "rare", "en": 2, "stats": {"hp": 5},
+                }],
+            })
+            self.assertEqual(
+                module.db.db.execute("SELECT COUNT(*) FROM guild_hero_states").fetchone()[0], 1
+            )
+            self.assertEqual(
+                module.db.db.execute("SELECT COUNT(*) FROM guild_hero_items").fetchone()[0], 1
+            )
+
+            await module._save_index({"ok": True, "guilds": []})
+            self.assertEqual(
+                module.db.db.execute("SELECT COUNT(*) FROM guild_hero_states").fetchone()[0], 0
+            )
+            self.assertEqual(
+                module.db.db.execute("SELECT COUNT(*) FROM guild_hero_items").fetchone()[0], 0
+            )
+            await module.close()
+
+        asyncio.run(run())
+
     def test_player_hero_uses_transient_tid_and_filters_the_payload(self):
         detail = {
             "ok": True,

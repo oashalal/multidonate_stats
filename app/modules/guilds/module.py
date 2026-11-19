@@ -270,7 +270,7 @@ class GuildsModule(BaseModule):
             safe["limit"] = member_limit
         await self.db.save_snapshot("/api/guilds", safe)
         now, db = utc_now(), self.db.db
-        if guilds:
+        if guilds or not rows:
             db.execute("UPDATE guilds SET is_listed=0")
         for item in guilds:
             db.execute("""
@@ -287,6 +287,15 @@ class GuildsModule(BaseModule):
             """, (item["id"], item["name"], item.get("tag"), item.get("emblem"),
                   item.get("level"), item.get("count"), member_limit,
                   int(item["open"]) if "open" in item else None, now, now))
+        if guilds or not rows:
+            db.execute("""
+                DELETE FROM guild_hero_items
+                WHERE guild_id IN (SELECT guild_id FROM guilds WHERE is_listed=0)
+            """)
+            db.execute("""
+                DELETE FROM guild_hero_states
+                WHERE guild_id IN (SELECT guild_id FROM guilds WHERE is_listed=0)
+            """)
         db.commit()
         return [item["id"] for item in guilds]
 
@@ -921,9 +930,9 @@ class GuildsModule(BaseModule):
             if not isinstance(stats, dict):
                 stats = {}
             item_name = str(row["base_name"] or row["item_name"] or "Без названия")
-            # The item name supplied by the game may already include the +N suffix.
-            if not row["base_name"]:
-                item_name = re.sub(r"\s*\+\s*\d+\s*$", "", item_name).strip() or item_name
+            # The sharpening level is a separate table field, so strip a +N suffix
+            # from either source name before displaying it.
+            item_name = re.sub(r"\s*\+\s*\d+\s*$", "", item_name).strip() or item_name
             item_id = row["item_id"] or item_name
             key = (
                 item_id, row["slot"], row["rarity"], row["enhancement"],
