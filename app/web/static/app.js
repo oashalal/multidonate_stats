@@ -4,6 +4,7 @@ const state = {
   selectedModule: null, search: "", playerTimer: null,
   // Счётчики запросов: ответ устаревшего запроса не должен перезаписать свежий экран.
   seq: { players: 0, profile: 0, module: 0, activity: 0, auctionSearch: 0, auctionProfile: 0 },
+  guildItemsSeq: 0,
   currentPage: "players", auctionItemTimer: null,
 };
 
@@ -43,6 +44,9 @@ const BIOME_LABELS = {
   ice: "Лёд", swamp: "Болото", blight: "Порча", coast: "Побережье",
   desert: "Пустыня", ruin: "Руины",
 };
+let guildItemsSnapshot = null;
+let guildItemsView = { sort: "name", direction: "asc", rarity: "" };
+
 const GEM_LABELS = {
   topaz: "Топаз", emerald: "Изумруд", amber: "Янтарь", sapphire: "Сапфир",
   ruby: "Рубин", malachite: "Малахит", morion: "Морион", aquamarine: "Аквамарин",
@@ -102,6 +106,40 @@ function bindNavigation() {
     showPage("activity");
     loadActivity();
   });
+
+  $(".nav-item[data-page='items']").addEventListener("click", () => {
+    state.selectedModule = null;
+    showPage("items");
+    loadGuildItems(true);
+  });
+
+  const itemsContainer = $("#guild-items-content");
+  itemsContainer.addEventListener("click", event => {
+    const sortButton = event.target.closest("[data-items-sort]");
+    if (sortButton) {
+      const key = sortButton.dataset.itemsSort;
+      if (guildItemsView.sort === key) {
+        guildItemsView.direction = guildItemsView.direction === "asc" ? "desc" : "asc";
+      } else {
+        guildItemsView.sort = key;
+        guildItemsView.direction = ["quantity", "player_count", "enhancement"].includes(key) ? "desc" : "asc";
+      }
+      renderGuildItems();
+      return;
+    }
+    const playerButton = event.target.closest("[data-player]");
+    if (playerButton && itemsContainer.contains(playerButton)) {
+      const login = playerButton.dataset.player;
+      showPage("players");
+      loadPlayers().then(() => openPlayer(login));
+    }
+  });
+  itemsContainer.addEventListener("change", event => {
+    if (event.target.matches("[data-items-rarity]")) {
+      guildItemsView.rarity = event.target.value;
+      renderGuildItems();
+    }
+  });
 }
 
 async function loadStatus() {
@@ -136,6 +174,42 @@ async function loadModules() {
     $("#module-nav").innerHTML = empty("Разделы пока недоступны.");
   }
 }
+
+function renderGuildItems() {
+  if (!guildItemsSnapshot) return;
+  $("#guild-items-content").innerHTML = window.guildItemsUI.render(
+    guildItemsSnapshot, guildItemsView
+  );
+}
+
+async function loadGuildItems(force = false) {
+  const container = $("#guild-items-content");
+  if (guildItemsSnapshot && !force) {
+    renderGuildItems();
+    return;
+  }
+  const seq = ++state.guildItemsSeq;
+  container.innerHTML = '<div class="empty">Загружаем актуальные предметы игроков…</div>';
+  try {
+    const result = await api("/api/modules/guilds/items");
+    if (seq !== state.guildItemsSeq) return;
+    guildItemsSnapshot = result;
+    renderGuildItems();
+    if (!result.available) {
+      container.innerHTML = empty(
+        "Сохранённых предметов пока нет",
+        "Сбор экипировки начнётся в ближайших циклах обновления гильдий."
+      );
+    }
+  } catch {
+    if (seq !== state.guildItemsSeq) return;
+    container.innerHTML = empty(
+      "Не удалось загрузить предметы",
+      "Попробуйте обновить страницу или повторить запрос."
+    );
+  }
+}
+
 
 async function loadPlayers(reset = true) {
   if (reset) state.playersOffset = 0;
@@ -1770,9 +1844,11 @@ function bindControls() {
     if (state.selectedLogin) await openPlayer(state.selectedLogin);
     if (state.selectedModule) await loadModuleData(state.selectedModule);
     if (state.currentPage === "activity") await loadActivity();
+    if (state.currentPage === "items") await loadGuildItems(true);
   });
   $("#module-reload").addEventListener("click", () => state.selectedModule && loadModuleData(state.selectedModule));
   $("#activity-reload").addEventListener("click", () => loadActivity());
+  $("#guild-items-reload").addEventListener("click", () => loadGuildItems(true));
   $("#players-more").addEventListener("click", () => loadPlayers(false));
   $("#player-search").addEventListener("input", event => {
     state.search = event.target.value;

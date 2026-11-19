@@ -21,9 +21,24 @@ class FakeModule:
         }
 
 
+class FakeGuildItemsModule:
+    module_id = "guilds"
+    enabled = True
+
+    def guild_items(self):
+        return {
+            "available": True,
+            "items": [{"name": "Меч", "enhancement": 3, "quantity": 2}],
+            "counts": {"variants": 1, "instances": 2, "players": 2},
+        }
+
+
 class FakeRegistry:
     def all(self):
         return [FakeModule()]
+
+    def get(self, module_id):
+        return FakeGuildItemsModule() if module_id == "guilds" else None
 
 
 class FakeActivityDatabase:
@@ -58,6 +73,14 @@ class PublicApiTests(unittest.TestCase):
         self.assertEqual(valid.json(), {"limit": 12, "timezone": "Europe/Tallinn"})
         self.assertEqual(invalid_zone.status_code, 400)
         self.assertEqual(invalid_limit.status_code, 422)
+
+    def test_guild_items_endpoint_returns_current_aggregates(self):
+        response = self.client.get("/api/modules/guilds/items")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["available"])
+        self.assertEqual(body["items"][0]["enhancement"], 3)
+        self.assertEqual(body["counts"]["instances"], 2)
 
     def test_public_status_remains_coarse_and_does_not_expose_debug_fields(self):
         response = self.client.get("/api/status")
