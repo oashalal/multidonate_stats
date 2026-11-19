@@ -36,6 +36,7 @@ test("renders hero summary, exact stats, expandable equipment and skill tree", (
   assert.match(html, /686/);
   assert.match(html, /Точные характеристики/);
   assert.match(html, /Королевская сёмга/);
+  assert.equal((html.match(/\+7/g) || []).length, 1, "sharpening suffix is rendered once");
   assert.match(html, /<details class="hero-item"/);
   assert.match(html, /Чутьё на ловушки/);
   assert.match(html, /Боевой клич/);

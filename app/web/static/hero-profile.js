@@ -45,7 +45,9 @@
     return '<div class="hero-equipment-list">' + items.map(function (item) {
       const slot = SLOT_LABELS[item.slot] || item.slot || "Предмет";
       const rarity = RARITY_LABELS[item.rarity] || item.rarity || "";
-      const enhancement = typeof item.en === "number" ? " +" + numberText(item.en) : "";
+      const itemName = String(item.name || "Без названия");
+      const enhancementSuffix = typeof item.en === "number" && !/\+\s*\d+\s*$/.test(itemName)
+        ? " +" + numberText(item.en) : "";
       const stats = item.stats && typeof item.stats === "object" ? item.stats : {};
       const statRows = Object.keys(STAT_LABELS).filter(function (key) {
         return typeof stats[key] === "number" && Number.isFinite(stats[key]);
@@ -66,7 +68,7 @@
       const base = item.baseName ? '<div class="hero-item-base">Основа: ' + escapeHtml(item.baseName) + "</div>" : "";
       return '<details class="hero-item"><summary>' +
         '<span class="hero-item-slot">' + escapeHtml(slot) + '</span>' +
-        '<span class="hero-item-name">' + escapeHtml(item.name || "Без названия") + escapeHtml(enhancement) + '</span>' +
+        '<span class="hero-item-name">' + escapeHtml(itemName) + escapeHtml(enhancementSuffix) + '</span>' +
         (rarity ? '<span class="hero-rarity hero-rarity-' + escapeHtml(item.rarity || "unknown") + '">' + escapeHtml(rarity) + "</span>" : "") +
         '<span class="hero-item-expand">Характеристики</span></summary>' +
         '<div class="hero-item-body">' + base + statHtml +

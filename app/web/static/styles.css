@@ -719,3 +719,38 @@ a.twitch-chip:hover { background: rgba(145,70,255,.28); }
   .hero-item-slot { min-width: 65px; }
   .hero-item-body { padding-left: 14px; }
 }
+
+
+/* Current guild equipment listing */
+.guild-items-panel { padding: 17px 16px 14px; }
+.guild-items-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 10px 18px; margin-bottom: 12px; }
+.guild-items-toolbar label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 10px; }
+.guild-items-toolbar select { min-width: 190px; min-height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: #0f1620; color: var(--text); font: inherit; font-size: 11px; }
+.guild-items-toolbar select:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
+.guild-items-count { margin-left: auto; color: var(--muted); font-size: 10px; }
+.guild-items-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 18px; margin-bottom: 14px; color: var(--muted); font-size: 10px; }
+.guild-items-summary strong { color: #e5eefb; font-size: 14px; font-variant-numeric: tabular-nums; }
+.guild-items-summary small { margin-left: auto; color: #72839a; font-size: 9px; }
+.guild-items-table-wrap { max-height: min(72vh, 900px); overflow: auto; }
+.guild-items-table { min-width: 1500px; font-variant-numeric: tabular-nums; }
+.guild-items-table th { position: sticky; top: 0; z-index: 1; padding: 0; background: #131d2a; }
+.guild-items-sort { width: 100%; min-height: 37px; padding: 8px 9px; border: 0; background: transparent; color: #9aacc2; font: inherit; font-size: 9px; font-weight: 750; text-align: left; white-space: nowrap; cursor: pointer; }
+.guild-items-sort:hover, .guild-items-sort.active { color: #e0edff; background: rgba(100,148,210,.10); }
+.guild-items-sort:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
+.guild-items-table td { white-space: nowrap; }
+.guild-items-table td:first-child { min-width: 175px; white-space: normal; }
+.guild-items-quantity { color: #eaf2fc; font-size: 13px; }
+.guild-items-owners { min-width: 90px; }
+.guild-items-owners summary { color: #b9d5f8; cursor: pointer; font-size: 10px; }
+.guild-items-owners ul { position: relative; z-index: 2; min-width: 180px; max-width: 300px; max-height: 260px; overflow: auto; margin: 7px 0 0; padding: 7px 10px 7px 25px; border: 1px solid var(--border-strong); border-radius: 8px; background: #101a27; box-shadow: var(--shadow); }
+.guild-items-owners li { padding: 4px 0; color: var(--text); font-size: 10px; }
+.guild-items-owners li small { display: block; color: var(--muted); font-size: 9px; }
+.guild-items-note { margin: 11px 2px 0; color: var(--muted); font-size: 10px; line-height: 1.55; }
+@media (max-width: 800px) {
+  .guild-items-panel { padding: 13px; }
+  .guild-items-toolbar { align-items: stretch; }
+  .guild-items-toolbar label, .guild-items-toolbar select { width: 100%; }
+  .guild-items-count { margin-left: 0; }
+  .guild-items-summary small { flex: 1 1 100%; margin-left: 0; }
+  .guild-items-table-wrap { max-height: 68vh; }
+}
