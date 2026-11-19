@@ -176,8 +176,8 @@
   table-layout: fixed;
   font-size: 10px;
 }
-.arena-player-table th,
-.arena-player-table td {
+.arena-data-table.arena-player-table th,
+.arena-data-table.arena-player-table td {
   padding: 6px 4px;
   overflow: hidden;
   text-overflow: ellipsis;
