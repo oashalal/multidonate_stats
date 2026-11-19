@@ -583,16 +583,6 @@ class GuildsModule(BaseModule):
             if skill_level is not None:
                 skills["lv"] = skill_level
             raw_trained = raw_skills.get("t")
-            if isinstance(raw_trained, dict):
-                trained: dict[str, int] = {}
-                for node_id, rank in list(raw_trained.items())[:200]:
-                    if not isinstance(node_id, str) or not node_id or len(node_id) > 64:
-                        continue
-                    rank_value = _int(rank)
-                    if rank_value is not None:
-                        trained[node_id] = rank_value
-                skills["t"] = trained
-
             raw_tree = raw_skills.get("tree")
             if isinstance(raw_tree, dict):
                 tree: dict[str, Any] = {}
@@ -642,6 +632,21 @@ class GuildsModule(BaseModule):
                         branches.append(branch_safe)
                 tree["branches"] = branches
                 skills["tree"] = tree
+                # Accept learned ranks only for node IDs present in this public tree.
+                known_node_ids = {
+                    node["id"]
+                    for branch in branches
+                    for node in branch["nodes"]
+                }
+                if isinstance(raw_trained, dict):
+                    trained: dict[str, int] = {}
+                    for node_id, rank in list(raw_trained.items())[:200]:
+                        if node_id not in known_node_ids:
+                            continue
+                        rank_value = _int(rank)
+                        if rank_value is not None:
+                            trained[node_id] = rank_value
+                    skills["t"] = trained
             safe["sk"] = skills
 
         raw_abilities = source.get("ab")
