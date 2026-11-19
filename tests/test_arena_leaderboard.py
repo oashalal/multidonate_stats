@@ -128,6 +128,30 @@ def test_records_include_eight_categories_and_require_a_minimum_sample_for_win_r
     assert all(row["login"] not in {"test_only", "bot_only"} for rows in records.values() for row in rows)
 
 
+def test_usefulness_score_is_cohort_relative_weighted_and_sortable():
+    module = make_module()
+
+    strongest = module.players_page(sort="usefulness", direction="desc", page=1, page_size=1)
+    second = module.players_page(sort="usefulness", direction="desc", page=2, page_size=1)
+
+    assert strongest["total"] == 2
+    assert strongest["items"][0]["login"] == "alpha"
+    assert second["items"][0]["login"] == "beta"
+    assert 0 <= strongest["items"][0]["usefulness"] <= 100
+    assert 0 <= second["items"][0]["usefulness"] <= 100
+    assert strongest["items"][0]["usefulness"] > second["items"][0]["usefulness"]
+    assert sum(component["weight"] for component in strongest["usefulness_formula"]) == 100
+    assert any(component["label"] == "Полученный урон" and not component["higher_is_better"]
+               for component in strongest["usefulness_formula"])
+
+    # Score is calculated over the filtered cohort, not over the current page.
+    all_players = module.players_page(sort="login", page=1, page_size=10)
+    alpha_score = next(row["usefulness"] for row in all_players["items"] if row["login"] == "alpha")
+    alpha_only = module.players_page(search="alpha", sort="usefulness", page_size=10)
+    assert alpha_only["items"][0]["usefulness"] == 50.0
+    assert alpha_score == strongest["items"][0]["usefulness"]
+
+
 def test_public_api_route_delegates_to_arena_leaderboard():
     import asyncio
 
