@@ -59,7 +59,7 @@ test("arena overview has four separate analytics tabs and a paginated sortable p
     "max_damage", "rating_delta", "usefulness",
   ]) assert.ok(html.includes(`data-arena-sort="${field}"`), `missing sortable field ${field}`);
   assert.ok(!html.includes('data-arena-sort="login"'));
-  assert.ok(html.includes('class="arena-player-table"'));
+  assert.ok(html.includes('class="arena-data-table arena-player-table"'));
   assert.ok(html.indexOf("<colgroup>") < html.indexOf("<thead>"), "colgroup must precede the table header");
   assert.ok(html.includes("Как рассчитывается полезность игрока"));
   assert.ok(html.includes("Рекорды арены"));
