@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import bisect
 import json
 import math
 import re
@@ -30,6 +31,22 @@ EVENT_STRING_FIELDS = {"a", "d", "s", "sk", "id", "name", "ab", "why", "st", "ki
 EVENT_NUMBER_FIELDS = {"r", "dmg", "amt", "hp", "shp", "last"}
 EVENT_FLAG_FIELDS = {"on", "burn", "crit", "kill", "dodged", "blk", "ward"}
 MAX_PROFILE_FIGHTS = 50
+
+# The score is cohort-relative: every component becomes a 0–100 percentile
+# among players matching the current search and minimum-fights filter.
+PLAYER_USEFULNESS_COMPONENTS = (
+    ("result_rate", "Результат боёв", 20, "(победы + 0,5 × ничьи) / бои", True),
+    ("avg_damage", "Урон за бой", 15, "средний нанесённый урон", True),
+    ("damage_received_per_fight", "Полученный урон", 10, "полученный урон / бои", False),
+    ("avg_healing", "Лечение за бой", 10, "среднее лечение", True),
+    ("kills_per_fight", "Убийства", 10, "убийства / бои", True),
+    ("deaths_per_fight", "Выживаемость", 5, "смерти / бои", False),
+    ("rating_per_fight", "Изменение рейтинга", 10, "изменение рейтинга / бои", True),
+    ("max_damage", "Пиковый урон", 5, "максимальный урон за бой", True),
+    ("avg_hp", "Запас HP", 5, "средний максимальный HP", True),
+    ("fights", "Опыт", 5, "количество рейтинговых боёв", True),
+    ("side_balance", "Универсальность", 5, "1 − |атака − защита| / бои", True),
+)
 
 
 def _number(value: Any) -> float | None:
@@ -993,7 +1010,59 @@ class ArenaModule(BaseModule):
         "defense_fights": "defense_fights",
         "rating_delta": "rating_delta",
         "max_damage": "max_damage",
+        "usefulness": "usefulness",
     }
+
+    @staticmethod
+    def _add_player_usefulness(items: list[dict[str, Any]]) -> None:
+        """Attach a cohort-relative 0–100 score using the published weighted formula."""
+        component_values: dict[str, list[float | None]] = {}
+        for item in items:
+            fights = max(1, int(item.get("fights") or 0))
+
+            def ratio(field: str) -> float | None:
+                value = _number(item.get(field))
+                return value / fights if value is not None else None
+
+            wins = int(item.get("wins") or 0)
+            draws = int(item.get("draws") or 0)
+            attack_fights = int(item.get("attack_fights") or 0)
+            defense_fights = int(item.get("defense_fights") or 0)
+            values = {
+                "result_rate": (wins + 0.5 * draws) / fights,
+                "avg_damage": _number(item.get("avg_damage")),
+                "damage_received_per_fight": ratio("damage_received"),
+                "avg_healing": _number(item.get("avg_healing")),
+                "kills_per_fight": ratio("kills"),
+                "deaths_per_fight": ratio("deaths"),
+                "rating_per_fight": ratio("rating_delta"),
+                "max_damage": _number(item.get("max_damage")),
+                "avg_hp": _number(item.get("avg_hp")),
+                "fights": float(item.get("fights") or 0),
+                "side_balance": max(
+                    0.0, 1.0 - abs(attack_fights - defense_fights) / fights
+                ),
+            }
+            for key, value in values.items():
+                component_values.setdefault(key, []).append(value)
+            item["usefulness"] = 0.0
+
+        for key, _label, weight, _basis, higher_is_better in PLAYER_USEFULNESS_COMPONENTS:
+            values = component_values.get(key, [])
+            ordered = sorted(value for value in values if value is not None)
+            for index, value in enumerate(values):
+                if value is None or len(ordered) <= 1:
+                    percentile = 50.0
+                else:
+                    left = bisect.bisect_left(ordered, value)
+                    right = bisect.bisect_right(ordered, value) - 1
+                    percentile = ((left + right) / 2) / (len(ordered) - 1) * 100
+                if not higher_is_better:
+                    percentile = 100.0 - percentile
+                items[index]["usefulness"] += weight * percentile / 100
+
+        for item in items:
+            item["usefulness"] = round(item["usefulness"], 1)
 
     def _player_aggregate_query(self, search: str = "") -> tuple[str, tuple[str, ...]]:
         """Shared, public-only player aggregate used by ranking and records."""
@@ -1058,10 +1127,6 @@ class ArenaModule(BaseModule):
         sort_column = self.PLAYER_SORT_COLUMNS[sort_key]
         order = "ASC" if str(direction).lower() == "asc" else "DESC"
         direction_value = order.lower()
-        if sort_key in {"login", "display_name", "primary_role"}:
-            order_expression = f"LOWER(COALESCE({sort_column},''))"
-        else:
-            order_expression = f"COALESCE({sort_column},-1)"
         query, params = self._player_aggregate_query(search)
         db = self.db.db
         filtered = f"SELECT * FROM ({query}) AS leaderboard WHERE fights >= ?"
@@ -1070,11 +1135,12 @@ class ArenaModule(BaseModule):
             (*params, min_fights),
         ).fetchone()[0] or 0)
         offset = (page - 1) * page_size
+
+        # The score must be calculated against the entire filtered cohort, not
+        # only the current page, so it remains stable while paging/sorting.
         rows = db.execute(
-            f"SELECT * FROM ({filtered}) AS leaderboard "
-            f"ORDER BY {order_expression} {order}, fights DESC, login COLLATE NOCASE ASC "
-            "LIMIT ? OFFSET ?",
-            (*params, min_fights, page_size, offset),
+            f"SELECT * FROM ({filtered}) AS leaderboard",
+            (*params, min_fights),
         ).fetchall()
         items = []
         for row in rows:
@@ -1082,9 +1148,28 @@ class ArenaModule(BaseModule):
             for key in ("fights", "wins", "losses", "draws", "kills", "deaths"):
                 item[key] = int(item[key] or 0)
             items.append(item)
+        self._add_player_usefulness(items)
+
+        # Stable secondary order: fights descending, then login ascending.
+        items.sort(key=lambda item: str(item.get("login") or "").casefold())
+        items.sort(key=lambda item: int(item.get("fights") or 0), reverse=True)
+        if sort_key in {"login", "display_name", "primary_role"}:
+            items.sort(
+                key=lambda item: str(item.get(sort_column) or "").casefold(),
+                reverse=order == "DESC",
+            )
+        else:
+            items.sort(
+                key=lambda item: (
+                    float(item[sort_column])
+                    if item.get(sort_column) is not None else float("-inf")
+                ),
+                reverse=order == "DESC",
+            )
+        page_items = items[offset:offset + page_size]
         pages = max(1, (total + page_size - 1) // page_size)
         return {
-            "items": items,
+            "items": page_items,
             "total": total,
             "page": page,
             "page_size": page_size,
@@ -1093,6 +1178,16 @@ class ArenaModule(BaseModule):
             "direction": direction_value,
             "search": str(search or "").strip()[:64],
             "min_fights": min_fights,
+            "usefulness_formula": [
+                {
+                    "label": label,
+                    "weight": weight,
+                    "basis": basis,
+                    "higher_is_better": higher_is_better,
+                }
+                for _key, label, weight, basis, higher_is_better
+                in PLAYER_USEFULNESS_COMPONENTS
+            ],
         }
 
     def _player_records(self, limit: int = 5) -> dict[str, list[dict[str, Any]]]:
