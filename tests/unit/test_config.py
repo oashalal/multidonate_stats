@@ -36,6 +36,15 @@ class DebugSettingsTests(unittest.TestCase):
         self.assertEqual(config.chat_db_max_bytes, 2 * 1024 * 1024)
         self.assertEqual(config.chat_word_index_interval_seconds, 600)
 
+    def test_guild_hero_batch_size_is_validated(self):
+        base = dict(game_lsid="x", game_channel="c")
+        for value in (0, 201):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    Settings(**base, guilds_hero_batch_size=value)
+        config = Settings(**base, guilds_hero_batch_size=75)
+        self.assertEqual(config.guilds_hero_batch_size, 75)
+
     def test_twitch_settings_are_validated_and_secret_is_hidden(self):
         base = dict(game_lsid="x", game_channel="c")
         for field, bad in (

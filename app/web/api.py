@@ -203,6 +203,15 @@ async def module_normalized(
     return data
 
 
+@router.get("/modules/guilds/items")
+def guild_items(request: Request):
+    """Return aggregated current equipment variants across active guild members."""
+    module = _module_or_404(request, "guilds")
+    if not getattr(module, "enabled", False):
+        raise HTTPException(404, "Данные гильдий недоступны")
+    return module.guild_items()
+
+
 @router.get("/modules/guilds/{guild_id}")
 def guild_detail(request: Request, guild_id: str):
     """Return a saved public guild card and full known roster, enriched with Twitch totals."""

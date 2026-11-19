@@ -244,6 +244,147 @@ class GuildsModuleTests(unittest.TestCase):
 
 
 
+    def test_periodic_hero_refresh_stores_only_current_items_and_groups_by_enhancement(self):
+        detail = {
+            "ok": True,
+            "guild": {"id": 10, "name": "Wolves", "count": 2},
+            "members": [
+                {"login": "alice", "name": "Alice", "role": "member", "tid": 1001},
+                {"login": "bob", "name": "Bob", "role": "member", "tid": 1002},
+            ],
+        }
+
+        def hero_payload(login, tid, enhancement):
+            return {
+                "ok": True, "tid": tid, "private": "must_not_persist",
+                "hero": {
+                    "name": login, "role": "legionary", "roleName": "Легионер",
+                    "level": 12, "power": 500,
+                    "st": {"hp": 200, "atk": 50, "mag": 1, "def": 25},
+                    "items": [{
+                        "id": "sword_01",
+                        "name": f"Меч героя +{enhancement}",
+                        "baseName": "Меч героя",
+                        "slot": "weapon", "rarity": "epic", "en": enhancement,
+                        "stats": {"atk": 20 + enhancement, "crit": 3},
+                    }],
+                },
+            }
+
+        responses = {
+            "1001": hero_payload("alice", 1001, 2),
+            "1002": hero_payload("bob", 1002, 3),
+        }
+
+        def responder(path, params):
+            if path == "/api/guilds/guild":
+                self.assertEqual(params, {"id": "10"})
+                return detail
+            if path == "/api/guilds/hero":
+                return responses[params["tid"]]
+            raise AssertionError(f"Unexpected endpoint: {path}")
+
+        async def run():
+            ctx, api = self.context(responder)
+            module = GuildsModule(ctx)
+            module.hero_batch_size = 1
+            await module.initialize()
+            await module._ingest_detail("10", detail)
+
+            first = await module.refresh_member_heroes()
+            second = await module.refresh_member_heroes()
+            self.assertEqual((first["updated"], second["updated"]), (1, 1))
+            self.assertEqual(first["total"], 2)
+            self.assertEqual(
+                [path for path, _ in api.calls],
+                ["/api/guilds/guild", "/api/guilds/hero",
+                 "/api/guilds/guild", "/api/guilds/hero"],
+            )
+
+            saved = module.db.db.execute(
+                "SELECT login,payload_json FROM guild_hero_states ORDER BY login"
+            ).fetchall()
+            self.assertEqual([row["login"] for row in saved], ["alice", "bob"])
+            self.assertNotIn("1001", json.dumps([dict(row) for row in saved]))
+            self.assertNotIn("1002", json.dumps([dict(row) for row in saved]))
+            self.assertNotIn("must_not_persist", json.dumps([dict(row) for row in saved]))
+
+            listing = module.guild_items()
+            self.assertEqual(listing["counts"]["players"], 2)
+            self.assertEqual(listing["counts"]["instances"], 2)
+            self.assertEqual(
+                {(item["enhancement"], item["quantity"]) for item in listing["items"]},
+                {(2, 1), (3, 1)},
+            )
+            self.assertEqual(
+                {item["name"] for item in listing["items"]}, {"Меч героя"}
+            )
+
+            # A later response replaces Alice's state rather than adding history.
+            updated_hero = {
+                "name": "alice", "role": "legionary", "level": 13, "power": 520,
+                "items": [{
+                    "id": "sword_01", "name": "Меч героя +3", "baseName": "Меч героя",
+                    "slot": "weapon", "rarity": "epic", "en": 3,
+                    "stats": {"atk": 23, "crit": 3},
+                }],
+            }
+            module._store_hero_state("10", "alice", "Alice", updated_hero)
+            listing = module.guild_items()
+            self.assertEqual(listing["counts"]["instances"], 2)
+            self.assertEqual(
+                {(item["enhancement"], item["quantity"]) for item in listing["items"]},
+                {(3, 2)},
+            )
+            current_items = module.db.db.execute(
+                "SELECT COUNT(*) FROM guild_hero_items"
+            ).fetchone()[0]
+            self.assertEqual(current_items, 2)
+            snapshots = module.db.db.execute(
+                "SELECT COUNT(*) FROM snapshots WHERE endpoint='/api/guilds/hero'"
+            ).fetchone()[0]
+            self.assertEqual(snapshots, 0)
+            await module.close()
+
+        asyncio.run(run())
+
+    def test_guild_hero_current_state_is_removed_when_guild_disappears_from_index(self):
+        async def run():
+            ctx, _ = self.context(lambda *_: {})
+            module = GuildsModule(ctx)
+            await module.initialize()
+            await module._save_index({
+                "ok": True, "guilds": [{"id": 10, "name": "Wolves", "count": 1}],
+            })
+            await module._ingest_detail("10", {
+                "ok": True, "guild": {"id": 10, "name": "Wolves", "count": 1},
+                "members": [{"login": "alice", "name": "Alice", "role": "member"}],
+            })
+            module._store_hero_state("10", "alice", "Alice", {
+                "name": "alice", "level": 4, "power": 50,
+                "items": [{
+                    "id": "hat", "name": "Шапка +2", "baseName": "Шапка",
+                    "slot": "helmet", "rarity": "rare", "en": 2, "stats": {"hp": 5},
+                }],
+            })
+            self.assertEqual(
+                module.db.db.execute("SELECT COUNT(*) FROM guild_hero_states").fetchone()[0], 1
+            )
+            self.assertEqual(
+                module.db.db.execute("SELECT COUNT(*) FROM guild_hero_items").fetchone()[0], 1
+            )
+
+            await module._save_index({"ok": True, "guilds": []})
+            self.assertEqual(
+                module.db.db.execute("SELECT COUNT(*) FROM guild_hero_states").fetchone()[0], 0
+            )
+            self.assertEqual(
+                module.db.db.execute("SELECT COUNT(*) FROM guild_hero_items").fetchone()[0], 0
+            )
+            await module.close()
+
+        asyncio.run(run())
+
     def test_player_hero_uses_transient_tid_and_filters_the_payload(self):
         detail = {
             "ok": True,
