@@ -649,3 +649,73 @@ a.twitch-chip:hover { background: rgba(145,70,255,.28); }
 @media (max-width: 640px) {
   .arena-fight-sides { grid-template-columns: 1fr; gap: 10px; }
 }
+
+
+/* Guild-visible hero profile */
+.hero-profile { display: grid; gap: 2px; }
+.hero-subsection { padding: 18px 0; }
+.hero-primary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.hero-primary-card, .hero-stat-card { min-width: 0; padding: 13px 14px; border: 1px solid var(--border); border-radius: 11px; background: rgba(12,19,28,.42); }
+.hero-primary-card span, .hero-stat-card span { display: block; color: var(--muted); font-size: 10px; }
+.hero-primary-card strong { display: block; margin-top: 7px; color: #e9f1fc; font-size: 19px; overflow-wrap: anywhere; }
+.hero-stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+.hero-stat-card strong { display: block; margin-top: 7px; color: #e4eefb; font-size: 17px; font-variant-numeric: tabular-nums; }
+.hero-equipment-list { display: grid; gap: 8px; }
+.hero-item { min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: rgba(12,19,28,.32); overflow: hidden; }
+.hero-item summary { display: flex; align-items: center; flex-wrap: wrap; gap: 7px 10px; min-height: 48px; padding: 9px 12px; cursor: pointer; list-style: none; }
+.hero-item summary::-webkit-details-marker { display: none; }
+.hero-item summary::before { content: "＋"; color: var(--muted); font-size: 12px; }
+.hero-item[open] summary::before { content: "−"; }
+.hero-item-slot { min-width: 78px; color: var(--muted); font-size: 10px; }
+.hero-item-name { color: var(--text); font-size: 12px; font-weight: 650; overflow-wrap: anywhere; }
+.hero-rarity { margin-left: auto; padding: 3px 8px; border-radius: 20px; background: rgba(125,155,196,.13); color: #c5d5e9; font-size: 9px; }
+.hero-rarity-rare { color: #8dc8ff; background: rgba(66,142,213,.13); }
+.hero-rarity-epic { color: #d0a6ff; background: rgba(153,94,218,.14); }
+.hero-rarity-legendary, .hero-rarity-mythic { color: #f2ca7f; background: rgba(202,151,59,.14); }
+.hero-item-expand { color: #8296b1; font-size: 9px; }
+.hero-item-body { padding: 0 14px 13px 35px; }
+.hero-item-base { margin: 0 0 9px; color: var(--muted); font-size: 10px; }
+.hero-item-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+.hero-item-stats > div, .hero-technical-grid > div { display: flex; justify-content: space-between; gap: 8px; padding: 7px 8px; border-radius: 7px; background: rgba(125,155,196,.07); font-size: 10px; }
+.hero-item-stats span, .hero-technical-grid span { color: var(--muted); }
+.hero-item-stats strong, .hero-technical-grid strong { color: #dce8f7; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hero-item-meta, .hero-muted { color: var(--muted); font-size: 10px; line-height: 1.5; }
+.hero-item-meta-row { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+.hero-tree-title { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; color: #dce8f7; font-size: 12px; font-weight: 700; }
+.hero-tree-title span { color: var(--muted); font-size: 10px; font-weight: 500; }
+.hero-skill-branches { display: grid; gap: 13px; }
+.hero-skill-branch { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 11px; background: rgba(12,19,28,.27); }
+.hero-skill-branch h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; color: #dce8f7; font-size: 12px; }
+.hero-skill-branch h4 span { font-size: 15px; }
+.hero-skill-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.hero-skill-node { min-width: 0; padding: 9px; border: 1px solid rgba(138,160,190,.12); border-radius: 8px; background: rgba(120,144,176,.045); }
+.hero-skill-node.learned { border-color: rgba(109,164,245,.27); background: rgba(70,122,185,.08); }
+.hero-skill-node-head { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
+.hero-skill-node-head strong { color: #d9e5f4; font-size: 10px; line-height: 1.45; }
+.hero-skill-node-head > span { flex: 0 0 auto; color: #b8cce5; font-size: 10px; font-variant-numeric: tabular-nums; }
+.hero-skill-track { height: 4px; margin: 8px 0 6px; border-radius: 5px; background: rgba(130,150,178,.16); overflow: hidden; }
+.hero-skill-track span { display: block; height: 100%; border-radius: inherit; background: var(--accent-strong); }
+.hero-skill-meta { min-height: 13px; color: var(--muted); font-size: 9px; }
+.hero-skill-node code { display: block; margin-top: 5px; color: #657991; font-size: 8px; overflow-wrap: anywhere; }
+.hero-ability-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.hero-ability { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(12,19,28,.32); }
+.hero-ability-title { display: flex; align-items: center; gap: 9px; }
+.hero-ability-title > span { font-size: 20px; }
+.hero-ability-title small { display: block; color: var(--muted); font-size: 9px; }
+.hero-ability-title strong { display: block; margin-top: 3px; color: #e5eefb; font-size: 12px; }
+.hero-ability p { margin: 10px 0; color: #c4d3e6; font-size: 10px; line-height: 1.5; }
+.hero-technical { margin: 12px 0 18px; padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px; background: rgba(12,19,28,.24); }
+.hero-technical summary { cursor: pointer; color: #c1d1e5; font-size: 11px; font-weight: 650; }
+.hero-technical h4 { margin: 12px 0 7px; color: var(--muted); font-size: 10px; }
+.hero-technical-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 720px) {
+  .hero-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hero-item-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hero-skill-grid, .hero-ability-grid { grid-template-columns: 1fr; }
+  .hero-technical-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .hero-primary-grid { grid-template-columns: 1fr; }
+  .hero-item-slot { min-width: 65px; }
+  .hero-item-body { padding-left: 14px; }
+}

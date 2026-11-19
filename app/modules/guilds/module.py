@@ -5,7 +5,7 @@ import math
 from typing import Any
 
 from app.core.config import settings
-from app.core.http_client import GameApiError
+from app.core.http_client import GameApiError, GameApiNotFound
 from app.core.module import BaseModule
 from app.core.utils import is_number, json_dumps, payload_hash, utc_now, valid_login
 
@@ -498,6 +498,271 @@ class GuildsModule(BaseModule):
             if isinstance(login, str) and login:
                 guild["members"].append(login.casefold())
         return list(grouped.values())
+
+
+    @staticmethod
+    def _hero_detail(raw: Any, expected_login: str, expected_tid: str) -> dict[str, Any] | None:
+        """Build a strict projection of one guild-visible hero response."""
+        if not isinstance(raw, dict) or raw.get("ok") is not True:
+            return None
+        if _id(raw.get("tid")) != expected_tid:
+            return None
+        source = raw.get("hero")
+        if not isinstance(source, dict):
+            return None
+        name = _text(source.get("name"), 64)
+        if not name or name.casefold() != expected_login.casefold():
+            return None
+
+        def numeric_fields(value: Any, keys: tuple[str, ...]) -> dict[str, int | float]:
+            if not isinstance(value, dict):
+                return {}
+            result: dict[str, int | float] = {}
+            for key in keys:
+                number = value.get(key)
+                if isinstance(number, bool) or not isinstance(number, (int, float)):
+                    continue
+                parsed = float(number)
+                if math.isfinite(parsed):
+                    result[key] = int(parsed) if parsed.is_integer() else parsed
+            return result
+
+        safe: dict[str, Any] = {"name": name}
+        for key, limit in (("role", 32), ("roleName", 80)):
+            value = _text(source.get(key), limit)
+            if value:
+                safe[key] = value
+        for key in ("level", "power"):
+            value = _int(source.get(key))
+            if value is not None:
+                safe[key] = value
+
+        stat_keys = ("hp", "atk", "mag", "def", "crit", "critDmg", "luck",
+                     "resist", "dodge", "healPow")
+        safe["st"] = numeric_fields(source.get("st"), ("hp", "atk", "mag", "def"))
+
+        items: list[dict[str, Any]] = []
+        raw_items = source.get("items")
+        if isinstance(raw_items, list):
+            for row in raw_items[:30]:
+                if not isinstance(row, dict):
+                    continue
+                item_name = _text(row.get("name"), 160)
+                if not item_name:
+                    continue
+                item: dict[str, Any] = {"name": item_name}
+                for key, limit in (("id", 80), ("slot", 32), ("rarity", 32),
+                                   ("role", 32), ("baseName", 160)):
+                    value = _text(row.get(key), limit)
+                    if value:
+                        item[key] = value
+                enhancement = _int(row.get("en"))
+                if enhancement is not None:
+                    item["en"] = enhancement
+                stats = numeric_fields(row.get("stats"), stat_keys)
+                if stats:
+                    item["stats"] = stats
+                raw_look = row.get("look")
+                if isinstance(raw_look, dict):
+                    look = {
+                        key: value for key in ("weapon", "shield", "armor", "hat")
+                        if (value := _text(raw_look.get(key), 48))
+                    }
+                    if look:
+                        item["look"] = look
+                items.append(item)
+        safe["items"] = items
+
+        raw_skills = source.get("sk")
+        if isinstance(raw_skills, dict):
+            skills: dict[str, Any] = {}
+            class_code = _text(raw_skills.get("c"), 32)
+            if class_code:
+                skills["c"] = class_code
+            skill_level = _int(raw_skills.get("lv"))
+            if skill_level is not None:
+                skills["lv"] = skill_level
+            raw_trained = raw_skills.get("t")
+            raw_tree = raw_skills.get("tree")
+            if isinstance(raw_tree, dict):
+                tree: dict[str, Any] = {}
+                for key, limit in (("id", 32), ("name", 80)):
+                    value = _text(raw_tree.get(key), limit)
+                    if value:
+                        tree[key] = value
+                color = _text(raw_tree.get("color"), 7)
+                if color and len(color) == 7 and color[0] == "#" and all(
+                    char in "0123456789abcdefABCDEF" for char in color[1:]
+                ):
+                    tree["color"] = color
+                branches: list[dict[str, Any]] = []
+                raw_branches = raw_tree.get("branches")
+                if isinstance(raw_branches, list):
+                    for branch in raw_branches[:8]:
+                        if not isinstance(branch, dict):
+                            continue
+                        branch_name = _text(branch.get("name"), 80)
+                        if not branch_name:
+                            continue
+                        branch_safe: dict[str, Any] = {"name": branch_name}
+                        for key, limit in (("id", 32), ("icon", 16)):
+                            value = _text(branch.get(key), limit)
+                            if value:
+                                branch_safe[key] = value
+                        nodes: list[dict[str, Any]] = []
+                        raw_nodes = branch.get("nodes")
+                        if isinstance(raw_nodes, list):
+                            for node in raw_nodes[:100]:
+                                if not isinstance(node, dict):
+                                    continue
+                                node_name = _text(node.get("name"), 120)
+                                node_id = _text(node.get("id"), 64)
+                                if not node_name or not node_id:
+                                    continue
+                                node_safe: dict[str, Any] = {"id": node_id, "name": node_name}
+                                for key in ("max", "req"):
+                                    value = _int(node.get(key))
+                                    if value is not None:
+                                        node_safe[key] = value
+                                kind = _text(node.get("kind"), 24)
+                                if kind in {"key", "cap"}:
+                                    node_safe["kind"] = kind
+                                nodes.append(node_safe)
+                        branch_safe["nodes"] = nodes
+                        branches.append(branch_safe)
+                tree["branches"] = branches
+                skills["tree"] = tree
+                # Accept learned ranks only for node IDs present in this public tree.
+                known_node_ids = {
+                    node["id"]
+                    for branch in branches
+                    for node in branch["nodes"]
+                }
+                if isinstance(raw_trained, dict):
+                    trained: dict[str, int] = {}
+                    for node_id, rank in list(raw_trained.items())[:200]:
+                        if node_id not in known_node_ids:
+                            continue
+                        rank_value = _int(rank)
+                        if rank_value is not None:
+                            trained[node_id] = rank_value
+                    skills["t"] = trained
+            safe["sk"] = skills
+
+        raw_abilities = source.get("ab")
+        if isinstance(raw_abilities, dict):
+            abilities: dict[str, Any] = {}
+            for ability_key in ("ab", "ult"):
+                row = raw_abilities.get(ability_key)
+                if not isinstance(row, dict):
+                    continue
+                ability: dict[str, Any] = {}
+                for key, limit in (("br", 32), ("id", 64), ("name", 120),
+                                   ("icon", 16), ("text", 500)):
+                    value = _text(row.get(key), limit)
+                    if value:
+                        ability[key] = value
+                for key in ("bi", "lock"):
+                    value = _int(row.get(key))
+                    if value is not None:
+                        ability[key] = value
+                if ability:
+                    abilities[ability_key] = ability
+            safe["ab"] = abilities
+
+        raw_look = source.get("look")
+        if isinstance(raw_look, dict):
+            look: dict[str, Any] = {}
+            for key, limit in (("eyes", 48), ("hat", 48), ("aura", 48)):
+                value = _text(raw_look.get(key), limit)
+                if value:
+                    look[key] = value
+            color = _text(raw_look.get("color"), 7)
+            if color and len(color) == 7 and color[0] == "#" and all(
+                char in "0123456789abcdefABCDEF" for char in color[1:]
+            ):
+                look["color"] = color
+            if isinstance(raw_look.get("blush"), bool):
+                look["blush"] = raw_look["blush"]
+            accents = raw_look.get("acc")
+            if isinstance(accents, list):
+                look["acc"] = [
+                    value for entry in accents[:16]
+                    if (value := _text(entry, 48))
+                ]
+            safe["look"] = look
+
+        raw_gear = source.get("gear")
+        if isinstance(raw_gear, dict):
+            gear = {
+                key: value for key in ("w", "wr", "s", "sr", "a", "ar",
+                                        "am", "h", "hr", "t", "tr")
+                if (value := _text(raw_gear.get(key), 48))
+            }
+            safe["gear"] = gear
+        return safe
+
+    async def player_hero(self, login: str) -> dict[str, Any] | None:
+        """Fetch a hero after confirming current membership from a fresh guild roster.
+
+        The roster's internal tid is transient: it is used only for the hero request
+        and is never saved or returned.
+        """
+        normalized = valid_login(login)
+        if not normalized:
+            return None
+        rows = self.db.db.execute(
+            """
+            SELECT guild_id FROM guild_memberships
+            WHERE login=? COLLATE NOCASE AND active=1
+            ORDER BY last_observed_at DESC LIMIT 20
+            """,
+            (normalized,),
+        ).fetchall()
+        for row in rows:
+            guild_id = _id(row["guild_id"])
+            if not guild_id:
+                continue
+            try:
+                roster = await self.ctx.api.get_json(
+                    "/api/guilds/guild", params={"id": guild_id}
+                )
+            except GameApiNotFound:
+                continue
+            if not isinstance(roster, dict) or roster.get("ok") is not True:
+                continue
+            guild = roster.get("guild")
+            members = roster.get("members")
+            if (
+                not isinstance(guild, dict)
+                or _id(guild.get("id")) != guild_id
+                or not isinstance(members, list)
+            ):
+                continue
+            matches = [
+                member for member in members
+                if isinstance(member, dict)
+                and valid_login(member.get("login")) == normalized
+                and _text(member.get("role"), 24) in MEMBER_ROLES
+            ]
+            if len(matches) != 1:
+                continue
+            raw_tid = matches[0].get("tid")
+            if isinstance(raw_tid, bool) or not isinstance(raw_tid, (str, int)):
+                continue
+            tid = str(raw_tid).strip()
+            if not tid.isascii() or not tid.isdigit() or len(tid) > 24 or int(tid) <= 0:
+                continue
+            try:
+                hero_raw = await self.ctx.api.get_json(
+                    "/api/guilds/hero", params={"tid": tid, "guild": guild_id}
+                )
+            except GameApiNotFound:
+                continue
+            hero = self._hero_detail(hero_raw, normalized, tid)
+            if hero is not None:
+                return hero
+        return None
 
     def guild_profile(self, guild_id: str) -> dict[str, Any] | None:
         """Return a saved public guild card and every currently known active roster member."""

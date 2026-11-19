@@ -4,7 +4,9 @@ import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+
+from app.core.http_client import GameApiError, GameApiNotFound
 
 from app.core.utils import valid_login
 
@@ -354,6 +356,27 @@ async def players(
 ):
     items, total = await request.app.state.core_db.list_players(q, limit, offset)
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+
+@router.get("/players/{login}/hero")
+async def player_hero(request: Request, login: str, response: Response):
+    """Return live hero data only for a player currently present in a known guild roster."""
+    normalized = _login_or_404(login)
+    module = _module_or_404(request, "guilds")
+    if not getattr(module, "enabled", False):
+        raise HTTPException(404, "Данные гильдий недоступны")
+    try:
+        hero = await module.player_hero(normalized)
+    except GameApiNotFound:
+        raise HTTPException(404, "Герой не найден в актуальном составе гильдии") from None
+    except GameApiError as exc:
+        log.warning("Профиль героя недоступен (%s)", type(exc).__name__)
+        raise HTTPException(503, "Игровой API временно не предоставил сведения о герое") from None
+    if hero is None:
+        raise HTTPException(404, "Герой доступен только участникам активной гильдии")
+    response.headers["Cache-Control"] = "no-store"
+    return {"hero": hero}
 
 
 @router.get("/players/{login}")
