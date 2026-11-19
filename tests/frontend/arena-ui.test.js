@@ -6,9 +6,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function loadArenaUI() {
+function loadArenaUI(fetchImpl = async () => ({
+  ok: true,
+  json: async () => ({ items: [], total: 0, usefulness_formula: [] }),
+})) {
   const source = fs.readFileSync(path.join(__dirname, "../../app/web/static/arena-ui.js"), "utf8");
-  const sandbox = { window: {}, Intl, Date, Number, Math, Array, String, URLSearchParams, setTimeout, clearTimeout };
+  const sandbox = { window: {}, Intl, Date, Number, Math, Array, String, URLSearchParams, setTimeout, clearTimeout, fetch: fetchImpl };
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox, { filename: "arena-ui.js" });
   return sandbox.window.arenaUI;
@@ -50,13 +53,81 @@ test("arena overview has four separate analytics tabs and a paginated sortable p
   assert.ok(html.includes("Новобранец"));
   assert.ok(html.includes("Легионер"));
   for (const field of [
-    "display_name", "login", "primary_role", "fights", "wins", "losses", "draws",
+    "display_name", "primary_role", "fights", "wins", "losses", "draws",
     "win_rate", "damage_dealt", "avg_damage", "damage_received", "healing_done",
-    "avg_healing", "kills", "deaths", "avg_hp", "attack_fights", "defense_fights", "max_damage", "rating_delta",
-  ]) assert.ok(html.includes(`data-arena-sort=\"${field}\"`), `missing sortable field ${field}`);
+    "avg_healing", "kills", "deaths", "avg_hp", "attack_fights", "defense_fights",
+    "max_damage", "rating_delta", "usefulness",
+  ]) assert.ok(html.includes(`data-arena-sort="${field}"`), `missing sortable field ${field}`);
+  assert.ok(!html.includes('data-arena-sort="login"'));
+  assert.ok(html.includes('class="arena-data-table arena-player-table"'));
+  assert.ok(html.indexOf("<colgroup>") < html.indexOf("<thead>"), "colgroup must precede the table header");
+  assert.ok(html.includes("Как рассчитывается полезность игрока"));
   assert.ok(html.includes("Рекорды арены"));
   assert.ok(html.includes("Популярные матчапы"));
   assert.ok(html.includes("Рейтинг отрядов"));
+});
+
+
+function makeArenaDashboard() {
+  const controls = {
+    "[data-arena-player-tbody]": { innerHTML: "" },
+    "[data-arena-results]": { textContent: "" },
+    "[data-arena-pagination]": { innerHTML: "" },
+    "[data-arena-search]": { value: "" },
+    "[data-arena-page-size]": { value: "25" },
+    "[data-arena-usefulness-formula-body]": { innerHTML: "" },
+  };
+  return {
+    dataset: {},
+    listeners: {},
+    querySelector(selector) { return controls[selector] || null; },
+    querySelectorAll() { return []; },
+    addEventListener(type, handler) { this.listeners[type] = handler; },
+    contains() { return true; },
+    controls,
+  };
+}
+
+test("arena leaderboard remounts after the shared module container replaces its dashboard", async () => {
+  let requests = 0;
+  const ui = loadArenaUI(async () => {
+    requests += 1;
+    return {
+      ok: true,
+      json: async () => ({
+        total: 1,
+        items: [{
+          login: "alpha", display_name: "Alpha", primary_role: "mage",
+          fights: 10, wins: 7, losses: 2, draws: 1, win_rate: 77.8,
+          damage_dealt: 1000, avg_damage: 100, damage_received: 500,
+          healing_done: 100, avg_healing: 10, kills: 4, deaths: 1,
+          avg_hp: 800, attack_fights: 5, defense_fights: 5,
+          max_damage: 220, rating_delta: 12, usefulness: 73.5,
+        }],
+        usefulness_formula: [{ label: "Результат боёв", weight: 20, basis: "победы / бои", higher_is_better: true }],
+      }),
+    };
+  });
+  const root = {
+    dashboard: makeArenaDashboard(),
+    querySelector(selector) { return selector === ".arena-dashboard" ? this.dashboard : null; },
+  };
+
+  ui.mount(root);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(requests, 1);
+  assert.match(root.dashboard.controls["[data-arena-player-tbody]"].innerHTML, /arena-table-rank">1</);
+  assert.match(root.dashboard.controls["[data-arena-player-tbody]"].innerHTML, /73,5/);
+  assert.match(root.dashboard.controls["[data-arena-usefulness-formula-body]"].innerHTML, /20%/);
+
+  ui.mount(root);
+  assert.equal(requests, 1);
+
+  root.dashboard = makeArenaDashboard();
+  ui.mount(root);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(requests, 2);
+  assert.match(root.dashboard.controls["[data-arena-player-tbody]"].innerHTML, /arena-table-rank">1</);
 });
 
 test("arena analytics escapes player names and does not interpret external labels as markup", () => {

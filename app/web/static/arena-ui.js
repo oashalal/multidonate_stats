@@ -10,16 +10,31 @@
   };
   const NUMBER = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
   const COLUMNS = [
-    ["display_name", "Игрок", "text"], ["login", "Логин", "text"],
+    ["rank", "№", "rank"], ["display_name", "Игрок", "text"],
     ["primary_role", "Класс", "text"], ["fights", "Бои", "number"],
-    ["wins", "Победы", "number"], ["losses", "Поражения", "number"],
-    ["draws", "Ничьи", "number"], ["win_rate", "Винрейт", "percent"],
-    ["damage_dealt", "Урон всего", "number"], ["avg_damage", "Урон / бой", "number"],
-    ["damage_received", "Получено урона", "number"], ["healing_done", "Лечение", "number"],
-    ["avg_healing", "Лечение / бой", "number"], ["kills", "Убийства", "number"],
-    ["deaths", "Смерти", "number"], ["avg_hp", "Макс. HP", "number"],
+    ["wins", "Поб.", "number"], ["losses", "Пор.", "number"],
+    ["draws", "Нич.", "number"], ["win_rate", "ВР", "percent"],
+    ["damage_dealt", "Урон", "number"], ["avg_damage", "Урон/б", "number"],
+    ["damage_received", "Получено", "number"], ["healing_done", "Лечение", "number"],
+    ["avg_healing", "Леч./б", "number"], ["kills", "Уб.", "number"],
+    ["deaths", "Смерти", "number"], ["avg_hp", "HP", "number"],
     ["attack_fights", "Атака", "number"], ["defense_fights", "Защита", "number"],
-    ["max_damage", "Макс. урон", "number"], ["rating_delta", "Рейтинг Δ", "signed"],
+    ["max_damage", "Макс. ур.", "number"], ["rating_delta", "Рейтинг Δ", "signed"],
+    ["usefulness", "Полезность", "score"],
+  ];
+  const COLUMN_HINTS = {
+    display_name: "Игрок", primary_role: "Основной класс",
+    fights: "Рейтинговые бои", wins: "Победы", losses: "Поражения", draws: "Ничьи",
+    win_rate: "Винрейт (без ничьих)", damage_dealt: "Общий нанесённый урон",
+    avg_damage: "Средний нанесённый урон за бой", damage_received: "Общий полученный урон",
+    healing_done: "Общее лечение", avg_healing: "Среднее лечение за бой",
+    kills: "Убийства", deaths: "Смерти", avg_hp: "Средний максимальный HP",
+    attack_fights: "Участия в атаке", defense_fights: "Участия в защите",
+    max_damage: "Максимальный урон за один бой", rating_delta: "Суммарное изменение рейтинга",
+    usefulness: "Составная оценка полезности от 0 до 100",
+  };
+  const PLAYER_COLUMN_WIDTHS = [
+    34, 130, 65, 75, 42, 42, 42, 55, 65, 58, 66, 65, 58, 42, 50, 48, 48, 48, 65, 60, 82,
   ];
   const RECORDS = [
     ["fights", "Больше всего боёв", "fights", "боёв"],
@@ -102,8 +117,13 @@
     return `<div class="arena-empty"><strong>${esc(title)}</strong><span>${esc(body)}</span></div>`;
   }
   function renderPlayerTable() {
-    const headers = COLUMNS.map(([key, label]) => `<th scope="col"><button type="button" class="arena-sort-button" data-arena-sort="${key}" aria-label="Сортировать по полю: ${esc(label)}" aria-sort="${key === "fights" ? "descending" : "none"}">${esc(label)}<span aria-hidden="true">${key === "fights" ? " ↓" : " ↕"}</span></button></th>`).join("");
-    return `<section class="arena-table-card"><div class="arena-table-tools"><label class="arena-search"><span aria-hidden="true">⌕</span><input type="search" data-arena-search placeholder="Поиск по нику или имени" autocomplete="off" aria-label="Найти игрока на арене"></label><div class="arena-table-filters"><label class="arena-filter">Минимум боёв <select data-arena-min-fights aria-label="Минимальное число рейтинговых боёв"><option value="1">1</option><option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label><label class="arena-page-size">Строк на странице <select data-arena-page-size><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label></div></div><div class="arena-table-scroll"><table class="arena-data-table"><thead><tr>${headers}</tr></thead><tbody data-arena-player-tbody><tr><td colspan="${COLUMNS.length}" class="arena-table-empty">Загружаем рейтинг игроков…</td></tr></tbody></table></div><div class="arena-table-footer"><span data-arena-results>Загрузка рейтинга…</span><nav class="arena-pagination" data-arena-pagination aria-label="Страницы рейтинга"></nav></div></section>`;
+    const headers = COLUMNS.map(([key, label]) => {
+      if (key === "rank") return `<th scope="col" class="arena-rank-heading" title="Место в текущей сортировке">${esc(label)}</th>`;
+      const hint = COLUMN_HINTS[key] || label;
+      return `<th scope="col" title="${esc(hint)}"><button type="button" class="arena-sort-button" data-arena-sort="${key}" aria-label="Сортировать по полю: ${esc(hint)}" aria-sort="${key === "fights" ? "descending" : "none"}">${esc(label)}<span aria-hidden="true">${key === "fights" ? " ↓" : " ↕"}</span></button></th>`;
+    }).join("");
+    const colgroup = `<colgroup>${PLAYER_COLUMN_WIDTHS.map(width => `<col style="width:${width}px">`).join("")}</colgroup>`;
+    return `<section class="arena-table-card"><div class="arena-table-tools"><label class="arena-search"><span aria-hidden="true">⌕</span><input type="search" data-arena-search placeholder="Поиск по нику или имени" autocomplete="off" aria-label="Найти игрока на арене"></label><div class="arena-table-filters"><label class="arena-filter">Минимум боёв <select data-arena-min-fights aria-label="Минимальное число рейтинговых боёв"><option value="1">1</option><option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label><label class="arena-page-size">Строк на странице <select data-arena-page-size><option>10</option><option selected>25</option><option>50</option><option>100</option></select></label></div></div><details class="arena-usefulness-info"><summary>Как рассчитывается полезность игрока</summary><div data-arena-usefulness-formula-body><p>Показатель рассчитывается по всем найденным игрокам после применения фильтров.</p></div></details><div class="arena-table-scroll"><table class="arena-data-table arena-player-table">${colgroup}<thead><tr>${headers}</tr></thead><tbody data-arena-player-tbody><tr><td colspan="${COLUMNS.length}" class="arena-table-empty">Загружаем рейтинг игроков…</td></tr></tbody></table></div><div class="arena-table-footer"><span data-arena-results>Загрузка рейтинга…</span><nav class="arena-pagination" data-arena-pagination aria-label="Страницы рейтинга"></nav></div></section>`;
   }
   function renderRecords(records) {
     const cards = RECORDS.map(([key, title, field, suffix]) => {
@@ -183,22 +203,39 @@
     return `<div class="arena-profile"><section class="arena-profile-hero"><div><span class="arena-kicker">БОЕВОЙ ПРОФИЛЬ</span><h3>Статистика арены</h3><p>Ур. ${number(stats.level)} · ${number(stats.fights)} рейтинговых боёв · в среднем ${number(stats.avg_rounds)} раундов</p></div><div class="arena-profile-rating"><strong>${signed(stats.rating_delta)}</strong><span>изменение рейтинга</span></div></section><div class="arena-profile-metrics">${metric("Уровень", number(stats.level))}${metric("Винрейт", percent(stats.win_rate), `${number(stats.wins)} побед · ${number(stats.losses)} поражений`)}${metric("Атака / защита", `${number(stats.attack_fights)} / ${number(stats.defense_fights)}`, "боёв")}${metric("Урон всего", number(stats.damage_dealt), `максимум за бой ${number(stats.max_damage)}`)}${metric("Лечение", number(stats.healing_done), `получено ${number(stats.healing_received)}`)}${metric("Убийства", number(stats.kills), `смерти ${number(stats.deaths)}`)}${metric("Критические удары", number(stats.critical_hits))}${metric("Уклонения", number(stats.dodges))}${metric("Способности", number(stats.abilities), `действий ${number(stats.actions)}`)}${metric("Попадания", `${number(stats.hits_landed)} / ${number(stats.hits)}`)}</div><div class="arena-profile-grid"><section class="arena-chart-card arena-profile-results"><div class="arena-card-heading"><div><h4>Результаты боёв</h4><p>Соотношение побед, поражений и ничьих</p></div></div><div class="arena-result-layout"><div class="arena-donut" style="background:${donut}"><div><strong>${esc(percent(stats.win_rate))}</strong><span>побед</span></div></div><div class="arena-result-legend"><span><i class="win"></i> Победы <b>${number(win)}</b></span><span><i class="loss"></i> Поражения <b>${number(loss)}</b></span><span><i class="draw"></i> Ничьи <b>${number(draw)}</b></span></div></div>${winLossBar(win, loss, draw)}</section><section class="arena-chart-card"><div class="arena-card-heading"><div><h4>Роль в бою</h4><p>Средний урон в каждом классе</p></div></div>${roleBars || empty("Нет истории классов", "Данные появятся после новых боёв.")}</section></div><section class="arena-table-card"><div class="arena-section-intro"><div><h4>Классы игрока</h4><p>Сравнение эффективности и результата по каждому классу</p></div></div><div class="arena-table-scroll"><table class="arena-data-table"><thead><tr><th>Класс</th><th>Бои</th><th>П / П</th><th>Винрейт</th><th>Атака</th><th>Защита</th><th>Урон / бой</th><th>Лечение / бой</th><th>Рейтинг Δ</th></tr></thead><tbody>${roleRows || `<tr><td colspan="9">Нет данных.</td></tr>`}</tbody></table></div></section><section class="arena-table-card"><div class="arena-section-intro"><div><h4>Действия и способности</h4><p>Использования, нанесённый урон и лечение</p></div></div><div class="arena-table-scroll arena-profile-compact-scroll"><table class="arena-data-table arena-profile-compact-table arena-profile-actions-table"><thead><tr><th>Действие</th><th>Использовано</th><th>Урон</th><th>Лечение</th><th>Частота</th></tr></thead><tbody>${actionRows || `<tr><td colspan="5">Журнал действий пока пуст.</td></tr>`}</tbody></table></div></section><section class="arena-table-card"><div class="arena-section-intro"><div><h4>Соперники</h4><p>Результаты встреч с другими игроками</p></div></div><div class="arena-table-scroll arena-profile-compact-scroll"><table class="arena-data-table arena-profile-compact-table arena-profile-opponents-table"><thead><tr><th>Игрок</th><th>Встреч</th><th>П / П</th><th>Винрейт</th></tr></thead><tbody>${opponentRows || `<tr><td colspan="4">Соперники пока не определены.</td></tr>`}</tbody></table></div></section><section class="arena-table-card"><div class="arena-section-intro"><div><h4>История боёв</h4><p>Последние сохранённые рейтинговые матчи</p></div></div><div class="arena-table-scroll"><table class="arena-data-table arena-history-table"><thead><tr><th>Матч</th><th>Результат</th><th>Класс</th><th>Рейтинг Δ</th><th>Урон</th><th>Получено</th><th>Лечение</th><th>У / С</th><th>Соперники</th></tr></thead><tbody>${fightRows || `<tr><td colspan="9">История боёв пока пуста.</td></tr>`}</tbody></table></div></section></div>`;
   }
 
-  function renderPlayerRows(items) {
+  function usefulnessCell(value) {
+    const score = numeric(value);
+    if (score == null) return "—";
+    const bounded = Math.max(0, Math.min(100, score));
+    return `<div class="arena-usefulness-cell" title="Полезность: ${esc(number(bounded))} из 100"><strong>${esc(number(bounded))}</strong><span class="arena-usefulness-track" aria-hidden="true"><i style="width:${bounded.toFixed(1)}%"></i></span></div>`;
+  }
+  function renderPlayerRows(items, offset = 0) {
     if (!items.length) return `<tr><td class="arena-table-empty" colspan="${COLUMNS.length}">Игроки по вашему запросу не найдены.</td></tr>`;
-    return items.map(item => `<tr><td>${playerLink(item)}</td><td>${esc(item.login || "—")}</td><td>${esc(role(item.primary_role))}</td><td>${number(item.fights)}${winLossBar(item.wins, item.losses, item.draws)}</td><td>${number(item.wins)}</td><td>${number(item.losses)}</td><td>${number(item.draws)}</td><td>${winRate(item.win_rate)}</td><td>${coloredNumber(item.damage_dealt, "damage")}</td><td>${coloredNumber(item.avg_damage, "damage")}</td><td>${number(item.damage_received)}</td><td>${coloredNumber(item.healing_done, "healing")}</td><td>${coloredNumber(item.avg_healing, "healing")}</td><td>${number(item.kills)}</td><td>${number(item.deaths)}</td><td>${number(item.avg_hp)}</td><td>${number(item.attack_fights)}</td><td>${number(item.defense_fights)}</td><td>${coloredNumber(item.max_damage, "damage")}</td><td class="${(numeric(item.rating_delta) ?? 0) < 0 ? "is-negative" : "is-positive"}">${signed(item.rating_delta)}</td></tr>`).join("");
+    return items.map((item, index) => `<tr><td class="arena-row-number"><span class="arena-table-rank">${offset + index + 1}</span></td><td>${playerLink(item)}</td><td>${esc(role(item.primary_role))}</td><td>${number(item.fights)}${winLossBar(item.wins, item.losses, item.draws)}</td><td>${number(item.wins)}</td><td>${number(item.losses)}</td><td>${number(item.draws)}</td><td>${winRate(item.win_rate)}</td><td>${coloredNumber(item.damage_dealt, "damage")}</td><td>${coloredNumber(item.avg_damage, "damage")}</td><td>${number(item.damage_received)}</td><td>${coloredNumber(item.healing_done, "healing")}</td><td>${coloredNumber(item.avg_healing, "healing")}</td><td>${number(item.kills)}</td><td>${number(item.deaths)}</td><td>${number(item.avg_hp)}</td><td>${number(item.attack_fights)}</td><td>${number(item.defense_fights)}</td><td>${coloredNumber(item.max_damage, "damage")}</td><td class="${(numeric(item.rating_delta) ?? 0) < 0 ? "is-negative" : "is-positive"}">${signed(item.rating_delta)}</td><td>${usefulnessCell(item.usefulness)}</td></tr>`).join("");
+  }
+  function renderUsefulnessFormula(formula) {
+    if (!Array.isArray(formula) || !formula.length) {
+      return "<p>Формула пока недоступна.</p>";
+    }
+    const rows = formula.map(part => `<li><strong>${esc(part.weight)}%</strong> — ${esc(part.label)}: ${esc(part.basis)}${part.higher_is_better ? "" : " (меньше — лучше)"}</li>`).join("");
+    return `<p>Каждый компонент переводится в процентиль от 0 до 100 среди игроков, попавших в текущую выборку. Итог: сумма процентилей, умноженных на указанные веса.</p><ul>${rows}</ul><p>Урон, лечение, убийства, смерти и изменение рейтинга учитываются в расчёте на бой. При равных значениях используется средний ранг; отсутствующее значение получает нейтральные 50 баллов. Поэтому оценка сравнительная и может меняться при поиске или смене минимального числа боёв.</p>`;
   }
   function mount(root, onPlayer) {
-    if (!root || root.dataset.arenaMounted === "true") return;
-    root.dataset.arenaMounted = "true";
+    // The module-content container is reused when navigating between sections.
+    // Bind to the replaceable arena dashboard, not to that persistent container.
+    const dashboard = root?.querySelector(".arena-dashboard");
+    if (!dashboard || dashboard.dataset.arenaMounted === "true") return;
+    dashboard.dataset.arenaMounted = "true";
     const state = { page: 1, pageSize: 25, minFights: 1, sort: "fights", direction: "desc", query: "", sequence: 0, timer: null };
-    const tbody = root.querySelector("[data-arena-player-tbody]");
-    const results = root.querySelector("[data-arena-results]");
-    const pager = root.querySelector("[data-arena-pagination]");
-    const searchInput = root.querySelector("[data-arena-search]");
-    const pageSizeInput = root.querySelector("[data-arena-page-size]");
+    const tbody = dashboard.querySelector("[data-arena-player-tbody]");
+    const results = dashboard.querySelector("[data-arena-results]");
+    const pager = dashboard.querySelector("[data-arena-pagination]");
+    const searchInput = dashboard.querySelector("[data-arena-search]");
+    const pageSizeInput = dashboard.querySelector("[data-arena-page-size]");
+    const formulaBody = dashboard.querySelector("[data-arena-usefulness-formula-body]");
 
     function updateSortHeaders() {
-      root.querySelectorAll("[data-arena-sort]").forEach(button => {
+      dashboard.querySelectorAll("[data-arena-sort]").forEach(button => {
         const key = button.dataset.arenaSort;
         const active = key === state.sort;
         button.setAttribute("aria-sort", active ? (state.direction === "asc" ? "ascending" : "descending") : "none");
@@ -240,7 +277,11 @@
           state.page = pages;
           return load();
         }
-        tbody.innerHTML = renderPlayerRows(Array.isArray(payload.items) ? payload.items : []);
+        tbody.innerHTML = renderPlayerRows(
+          Array.isArray(payload.items) ? payload.items : [],
+          (state.page - 1) * state.pageSize,
+        );
+        if (formulaBody) formulaBody.innerHTML = renderUsefulnessFormula(payload.usefulness_formula);
         renderPager(total, pages);
         updateSortHeaders();
       } catch {
@@ -251,16 +292,16 @@
       }
     }
 
-    root.addEventListener("click", event => {
+    dashboard.addEventListener("click", event => {
       const tab = event.target.closest("[data-arena-tab]");
-      if (tab && root.contains(tab)) {
+      if (tab && dashboard.contains(tab)) {
         const key = tab.dataset.arenaTab;
-        root.querySelectorAll("[data-arena-tab]").forEach(button => {
+        dashboard.querySelectorAll("[data-arena-tab]").forEach(button => {
           const active = button.dataset.arenaTab === key;
           button.classList.toggle("is-active", active);
           button.setAttribute("aria-selected", String(active));
         });
-        root.querySelectorAll("[data-arena-panel]").forEach(panel => {
+        dashboard.querySelectorAll("[data-arena-panel]").forEach(panel => {
           const active = panel.dataset.arenaPanel === key;
           panel.classList.toggle("is-active", active);
           panel.hidden = !active;
@@ -268,10 +309,10 @@
         return;
       }
       const sortButton = event.target.closest("[data-arena-sort]");
-      if (sortButton && root.contains(sortButton)) {
+      if (sortButton && dashboard.contains(sortButton)) {
         const next = sortButton.dataset.arenaSort;
         if (state.sort === next) state.direction = state.direction === "asc" ? "desc" : "asc";
-        else { state.sort = next; state.direction = next === "login" || next === "primary_role" ? "asc" : "desc"; }
+        else { state.sort = next; state.direction = next === "primary_role" ? "asc" : "desc"; }
         state.page = 1;
         load();
         return;
@@ -284,9 +325,9 @@
       }
       if (event.target.closest("[data-arena-retry]")) { load(); return; }
       const player = event.target.closest("[data-player]");
-      if (player && root.contains(player) && typeof onPlayer === "function") onPlayer(player.dataset.player);
+      if (player && dashboard.contains(player) && typeof onPlayer === "function") onPlayer(player.dataset.player);
     });
-    root.addEventListener("input", event => {
+    dashboard.addEventListener("input", event => {
       const field = event.target.closest("[data-arena-search]");
       if (!field) return;
       clearTimeout(state.timer);
@@ -296,7 +337,7 @@
         load();
       }, 220);
     });
-    root.addEventListener("change", event => {
+    dashboard.addEventListener("change", event => {
       if (event.target.matches("[data-arena-page-size]")) {
         state.pageSize = Math.max(10, Math.min(100, Number(event.target.value) || 25));
         state.page = 1;
