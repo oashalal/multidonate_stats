@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Any
 
 from app.core.config import settings
@@ -60,6 +61,7 @@ class GuildsModule(BaseModule):
         super().__init__(ctx)
         self.interval_seconds = settings.guilds_interval_seconds
         self.detail_batch_size = settings.guilds_detail_batch_size
+        self.hero_batch_size = settings.guilds_hero_batch_size
 
     async def on_initialize(self) -> None:
         db = self.db.db
@@ -91,6 +93,29 @@ class GuildsModule(BaseModule):
                 ON guild_memberships(login COLLATE NOCASE,active);
             CREATE INDEX IF NOT EXISTS idx_guild_memberships_guild
                 ON guild_memberships(guild_id,active,role);
+
+            CREATE TABLE IF NOT EXISTS guild_hero_states (
+                guild_id TEXT NOT NULL, login TEXT NOT NULL COLLATE NOCASE,
+                display_name TEXT, role TEXT, level INTEGER, power INTEGER,
+                payload_json TEXT NOT NULL, updated_at TEXT NOT NULL,
+                PRIMARY KEY(guild_id,login)
+            );
+            CREATE INDEX IF NOT EXISTS idx_guild_hero_states_login
+                ON guild_hero_states(login COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS idx_guild_hero_states_updated
+                ON guild_hero_states(updated_at DESC);
+
+            CREATE TABLE IF NOT EXISTS guild_hero_items (
+                guild_id TEXT NOT NULL, login TEXT NOT NULL COLLATE NOCASE,
+                item_index INTEGER NOT NULL, item_id TEXT, item_name TEXT NOT NULL,
+                base_name TEXT, slot TEXT, rarity TEXT, enhancement INTEGER,
+                stats_json TEXT NOT NULL,
+                PRIMARY KEY(guild_id,login,item_index)
+            );
+            CREATE INDEX IF NOT EXISTS idx_guild_hero_items_variant
+                ON guild_hero_items(item_id,enhancement,rarity);
+            CREATE INDEX IF NOT EXISTS idx_guild_hero_items_player
+                ON guild_hero_items(guild_id,login COLLATE NOCASE);
 
             CREATE TABLE IF NOT EXISTS guild_member_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT NOT NULL UNIQUE,
@@ -351,6 +376,18 @@ class GuildsModule(BaseModule):
                             (now, gid, old["login"]),
                         )
                         self._member_event(gid, old["login"], "missing_from_roster", old["role"], None, now)
+                db.execute("""
+                    DELETE FROM guild_hero_items
+                    WHERE guild_id=? AND login NOT IN (
+                        SELECT login FROM guild_memberships WHERE guild_id=? AND active=1
+                    )
+                """, (gid, gid))
+                db.execute("""
+                    DELETE FROM guild_hero_states
+                    WHERE guild_id=? AND login NOT IN (
+                        SELECT login FROM guild_memberships WHERE guild_id=? AND active=1
+                    )
+                """, (gid, gid))
         db.commit()
         return discovered
 
@@ -456,6 +493,15 @@ class GuildsModule(BaseModule):
         self.db.db.commit()
         if players:
             await self.ctx.core_db.add_players(players, self.module_id, record_activity=False)
+        try:
+            refreshed = await self.refresh_member_heroes()
+            if refreshed["total"]:
+                self.log.debug(
+                    "Снимки героев: обновлено %s из %s участников",
+                    refreshed["updated"], refreshed["total"],
+                )
+        except GameApiError as exc:
+            self.log.info("Обновление героев прервано (%s)", type(exc).__name__)
 
     def ranking_memberships(self) -> list[dict[str, Any]]:
         """Return every known guild with its last-known active public member logins."""
@@ -702,6 +748,251 @@ class GuildsModule(BaseModule):
             safe["gear"] = gear
         return safe
 
+    def _store_hero_state(
+        self, guild_id: str, login: str, display_name: str | None,
+        hero: dict[str, Any],
+    ) -> None:
+        """Replace the one current hero snapshot and its current equipped-item rows."""
+        normalized_login = valid_login(login)
+        normalized_guild = _id(guild_id)
+        if not normalized_login or not normalized_guild or not isinstance(hero, dict):
+            return
+        now = utc_now()
+        role = _text(hero.get("role"), 32)
+        level = _int(hero.get("level"))
+        power = _int(hero.get("power"))
+        db = self.db.db
+        db.execute("""
+            INSERT INTO guild_hero_states(
+                guild_id,login,display_name,role,level,power,payload_json,updated_at
+            ) VALUES(?,?,?,?,?,?,?,?)
+            ON CONFLICT(guild_id,login) DO UPDATE SET
+                display_name=COALESCE(excluded.display_name,guild_hero_states.display_name),
+                role=excluded.role,level=excluded.level,power=excluded.power,
+                payload_json=excluded.payload_json,updated_at=excluded.updated_at
+        """, (
+            normalized_guild, normalized_login, _text(display_name, 80), role,
+            level, power, json_dumps(hero), now,
+        ))
+        db.execute(
+            "DELETE FROM guild_hero_items WHERE guild_id=? AND login=? COLLATE NOCASE",
+            (normalized_guild, normalized_login),
+        )
+        item_rows = []
+        for index, item in enumerate(hero.get("items", []) if isinstance(hero.get("items"), list) else []):
+            if not isinstance(item, dict) or not _text(item.get("name"), 160):
+                continue
+            stats = item.get("stats") if isinstance(item.get("stats"), dict) else {}
+            item_rows.append((
+                normalized_guild, normalized_login, index,
+                _text(item.get("id"), 80), _text(item.get("name"), 160) or "",
+                _text(item.get("baseName"), 160), _text(item.get("slot"), 32),
+                _text(item.get("rarity"), 32), _int(item.get("en")),
+                json_dumps(stats),
+            ))
+        if item_rows:
+            db.executemany("""
+                INSERT INTO guild_hero_items(
+                    guild_id,login,item_index,item_id,item_name,base_name,slot,rarity,
+                    enhancement,stats_json
+                ) VALUES(?,?,?,?,?,?,?,?,?,?)
+            """, item_rows)
+        db.commit()
+
+    async def refresh_member_heroes(self) -> dict[str, int]:
+        """Refresh a rotating batch of current guild members without storing tids or history."""
+        rows = self.db.db.execute("""
+            SELECT m.guild_id,m.login FROM guild_memberships AS m
+            JOIN guilds AS g ON g.guild_id=m.guild_id AND g.is_listed=1
+            WHERE m.active=1
+            ORDER BY m.guild_id,m.login COLLATE NOCASE
+        """).fetchall()
+        members = [(str(row["guild_id"]), str(row["login"])) for row in rows]
+        if not members:
+            self.meta_set("hero_cursor", "0")
+            self.db.db.commit()
+            return {"attempted": 0, "updated": 0, "total": 0}
+
+        try:
+            cursor = int(self.meta_get("hero_cursor") or "0")
+        except (TypeError, ValueError):
+            cursor = 0
+        cursor %= len(members)
+        batch_size = min(self.hero_batch_size, len(members))
+        selected = [members[(cursor + offset) % len(members)] for offset in range(batch_size)]
+        roster_cache: dict[str, dict[str, dict[str, Any]]] = {}
+        consumed = 0
+        updated = 0
+
+        for guild_id, login in selected:
+            if guild_id not in roster_cache:
+                try:
+                    roster = await self.ctx.api.get_json(
+                        "/api/guilds/guild", params={"id": guild_id}
+                    )
+                except GameApiError as exc:
+                    if "HTTP 429" in str(exc) or "HTTP 503" in str(exc):
+                        break
+                    roster_cache[guild_id] = {}
+                except Exception as exc:  # noqa: BLE001 - isolate one guild's roster
+                    self.log.info("Состав для обновления героев недоступен (%s)", type(exc).__name__)
+                    roster_cache[guild_id] = {}
+                else:
+                    guild = roster.get("guild") if isinstance(roster, dict) else None
+                    raw_members = roster.get("members") if isinstance(roster, dict) else None
+                    by_login: dict[str, dict[str, Any]] = {}
+                    if (
+                        isinstance(roster, dict) and roster.get("ok") is True
+                        and isinstance(guild, dict) and _id(guild.get("id")) == guild_id
+                        and isinstance(raw_members, list)
+                    ):
+                        for member in raw_members:
+                            if not isinstance(member, dict):
+                                continue
+                            member_login = valid_login(member.get("login"))
+                            role = _text(member.get("role"), 24)
+                            tid_value = member.get("tid")
+                            if not member_login or role not in MEMBER_ROLES:
+                                continue
+                            if isinstance(tid_value, bool) or not isinstance(tid_value, (str, int)):
+                                continue
+                            tid = str(tid_value).strip()
+                            if not tid.isascii() or not tid.isdigit() or len(tid) > 24 or int(tid) <= 0:
+                                continue
+                            by_login[member_login.casefold()] = {
+                                "tid": tid, "display_name": _text(member.get("name"), 80),
+                            }
+                    roster_cache[guild_id] = by_login
+
+            member_info = roster_cache[guild_id].get(login.casefold())
+            if not member_info:
+                consumed += 1
+                continue
+            try:
+                raw = await self.ctx.api.get_json(
+                    "/api/guilds/hero",
+                    params={"tid": member_info["tid"], "guild": guild_id},
+                )
+            except GameApiError as exc:
+                if "HTTP 429" in str(exc) or "HTTP 503" in str(exc):
+                    break
+                consumed += 1
+                continue
+            except Exception as exc:  # noqa: BLE001 - continue with other players
+                self.log.info("Данные героя пропущены (%s)", type(exc).__name__)
+                consumed += 1
+                continue
+
+            hero = self._hero_detail(raw, login, member_info["tid"])
+            if hero is not None:
+                self._store_hero_state(
+                    guild_id, login, member_info.get("display_name"), hero
+                )
+                updated += 1
+            consumed += 1
+
+        self.meta_set("hero_cursor", str((cursor + consumed) % len(members)))
+        self.db.db.commit()
+        return {"attempted": consumed, "updated": updated, "total": len(members)}
+
+    def guild_items(self) -> dict[str, Any]:
+        """Aggregate identical current equipped-item variants across active guild members."""
+        rows = self.db.db.execute("""
+            SELECT i.guild_id,i.item_id,i.item_name,i.base_name,i.slot,i.rarity,i.enhancement,
+                i.stats_json,i.login,m.display_name,g.name AS guild_name,s.updated_at
+            FROM guild_hero_items AS i
+            JOIN guild_memberships AS m
+              ON m.guild_id=i.guild_id AND m.login=i.login COLLATE NOCASE AND m.active=1
+            JOIN guilds AS g ON g.guild_id=i.guild_id AND g.is_listed=1
+            JOIN guild_hero_states AS s
+              ON s.guild_id=i.guild_id AND s.login=i.login COLLATE NOCASE
+            ORDER BY i.item_name COLLATE NOCASE,i.enhancement
+        """).fetchall()
+
+        grouped: dict[tuple[Any, ...], dict[str, Any]] = {}
+        rarity_counts: dict[str, int] = {}
+        total_instances = 0
+        latest_update: str | None = None
+        for row in rows:
+            try:
+                stats = json.loads(row["stats_json"])
+            except (TypeError, ValueError):
+                stats = {}
+            if not isinstance(stats, dict):
+                stats = {}
+            item_name = str(row["base_name"] or row["item_name"] or "Без названия")
+            # The item name supplied by the game may already include the +N suffix.
+            if not row["base_name"]:
+                item_name = re.sub(r"\s*\+\s*\d+\s*$", "", item_name).strip() or item_name
+            item_id = row["item_id"] or item_name
+            key = (
+                item_id, row["slot"], row["rarity"], row["enhancement"],
+                json_dumps(stats),
+            )
+            item = grouped.get(key)
+            if item is None:
+                item = {
+                    "item_id": row["item_id"], "name": item_name,
+                    "slot": row["slot"], "rarity": row["rarity"],
+                    "enhancement": row["enhancement"], "stats": stats,
+                    "quantity": 0, "player_count": 0, "owners": [],
+                    "_owners": {}, "updated_at": row["updated_at"],
+                }
+                grouped[key] = item
+            item["quantity"] += 1
+            owner_key = (str(row["login"]).casefold(), str(row["guild_name"] or ""))
+            owner = item["_owners"].get(owner_key)
+            if owner is None:
+                owner = {
+                    "login": row["login"], "display_name": row["display_name"] or row["login"],
+                    "guild": row["guild_name"] or row["guild_id"], "quantity": 0,
+                }
+                item["_owners"][owner_key] = owner
+            owner["quantity"] += 1
+            if row["updated_at"] and (
+                item["updated_at"] is None or row["updated_at"] > item["updated_at"]
+            ):
+                item["updated_at"] = row["updated_at"]
+            if row["updated_at"] and (
+                latest_update is None or row["updated_at"] > latest_update
+            ):
+                latest_update = row["updated_at"]
+            total_instances += 1
+            rarity = str(row["rarity"] or "unknown")
+            rarity_counts[rarity] = rarity_counts.get(rarity, 0) + 1
+
+        result = []
+        for item in grouped.values():
+            owners = list(item.pop("_owners").values())
+            owners.sort(key=lambda owner: str(owner["display_name"]).casefold())
+            item["owners"] = owners
+            item["player_count"] = len(owners)
+            result.append(item)
+        result.sort(key=lambda item: (
+            str(item["name"]).casefold(),
+            -1 if item["enhancement"] is None else int(item["enhancement"]),
+            str(item["rarity"] or ""),
+        ))
+        return {
+            "available": bool(result),
+            "items": result,
+            "counts": {
+                "variants": len(result), "instances": total_instances,
+                "players": self.db.db.execute("""
+                    SELECT COUNT(DISTINCT s.login)
+                    FROM guild_hero_states AS s
+                    JOIN guilds AS g ON g.guild_id=s.guild_id AND g.is_listed=1
+                    JOIN guild_memberships AS m
+                      ON m.guild_id=s.guild_id AND m.login=s.login COLLATE NOCASE AND m.active=1
+                """).fetchone()[0],
+            },
+            "rarities": [
+                {"value": rarity, "count": count}
+                for rarity, count in sorted(rarity_counts.items())
+            ],
+            "updated_at": latest_update,
+        }
+
     async def player_hero(self, login: str) -> dict[str, Any] | None:
         """Fetch a hero after confirming current membership from a fresh guild roster.
 
@@ -761,6 +1052,9 @@ class GuildsModule(BaseModule):
                 continue
             hero = self._hero_detail(hero_raw, normalized, tid)
             if hero is not None:
+                self._store_hero_state(
+                    guild_id, normalized, _text(matches[0].get("name"), 80), hero
+                )
                 return hero
         return None
 
