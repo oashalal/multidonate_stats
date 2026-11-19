@@ -546,6 +546,30 @@ function renderTwitchProfile(section) {
   </section>`;
 }
 
+
+async function loadPlayerHero(panel, login, profileSequence) {
+  const heroPanel = panel.querySelector('[data-profile-panel="hero"]');
+  if (!heroPanel || heroPanel.dataset.heroLoaded === "true" || heroPanel.dataset.heroLoading === "true") return;
+  heroPanel.dataset.heroLoading = "true";
+  heroPanel.innerHTML = empty("Загружаем сведения о герое…");
+  try {
+    const result = await api("/api/players/" + encodeURIComponent(login) + "/hero");
+    if (profileSequence !== state.seq.profile || state.selectedLogin !== login) return;
+    if (!result || !result.hero) throw new Error("Hero response is empty");
+    heroPanel.innerHTML = window.heroProfile.render(result.hero);
+    heroPanel.dataset.heroLoaded = "true";
+  } catch {
+    if (profileSequence !== state.seq.profile || state.selectedLogin !== login) return;
+    heroPanel.innerHTML = empty(
+      "Не удалось загрузить героя",
+      "Данные могут быть недоступны для текущей гильдии. Попробуйте открыть вкладку ещё раз."
+    );
+  } finally {
+    if (profileSequence === state.seq.profile) heroPanel.dataset.heroLoading = "false";
+  }
+}
+
+
 async function openPlayer(login) {
   state.selectedLogin = login;
   $("#players-list").querySelectorAll(".player-row").forEach(row => {
@@ -603,6 +627,12 @@ async function openPlayer(login) {
     if (moduleSections.auction?.available) tabs.push({ id: "auction", label: "Аукцион", content: renderAuctionProfile(moduleSections.auction, login) });
     if (moduleSections.mine?.available) tabs.push({ id: "mine", label: "Шахта", content: renderMineProfile(moduleSections.mine) });
     if (moduleSections.guilds?.available) tabs.push({ id: "guilds", label: "Гильдии", content: renderGuildsProfile(moduleSections.guilds) });
+    const hasActiveGuildMembership = Array.isArray(moduleSections.guilds?.memberships)
+      && moduleSections.guilds.memberships.some(member => member.active === true || Number(member.active) === 1);
+    if (hasActiveGuildMembership) tabs.push({
+      id: "hero", label: "Герой",
+      content: '<div class="empty">Выберите вкладку, чтобы загрузить данные героя.</div>'
+    });
     if (moduleSections.chat?.available) tabs.push({ id: "chat", label: "Чаты", content: renderChatProfile(moduleSections.chat) });
     if (moduleSections.twitch?.available) tabs.push({ id: "twitch", label: "Twitch", content: renderTwitchProfile(moduleSections.twitch) });
     if (moduleSections.arena?.available) tabs.push({ id: "arena", label: "Арена", content: renderArenaProfile(moduleSections.arena) });
@@ -630,6 +660,7 @@ async function openPlayer(login) {
         panel.querySelectorAll("[data-profile-panel]").forEach(section => {
           section.hidden = section.dataset.profilePanel !== selected;
         });
+        if (selected === "hero") loadPlayerHero(panel, login, seq);
       });
     });
     const arenaProfilePanel = panel.querySelector('[data-profile-panel="arena"]');
