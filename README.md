@@ -70,7 +70,7 @@ Read-only сборщик и веб-интерфейс общей статист�
 - data/core.sqlite3 хранит общий реестр игроков, источники обнаружения, агрегированную историю активности и историю циклов модулей.
 - data/modules/<module_id>.sqlite3 — отдельная база каждого модуля. Таблицы snapshots и events создаются базовым классом; модуль добавляет собственные нормализованные таблицы.
 - SQLite работает в WAL-режиме. Модули не читают таблицы друг друга: общая связь между ними — через реестр игроков.
-- Сырые snapshots служат для диагностики и по умолчанию удаляются после 30 дней. История чата ограничена отдельным физическим лимитом и очищается по принципу oldest-first.
+- Сырые snapshots служат для диагностики и по умолчанию удаляются после 30 дней. История чата ограничена отдельным физическим лимитом и очищается по принципу oldest-first. Разовая ручная очистка snapshots с резервной копией — `tools/cleanup_snapshots.py` (по умолчанию dry-run, см. [инструкцию](docs/DEPLOYMENT.md#очистка-сырых-снимков-snapshots)).
 
 Подробности: [Архитектура](docs/ARCHITECTURE.md), [нормализация и приватность](docs/DATA_NORMALIZATION.md), [карта игровых API](docs/API_SOURCE_MAP.md).
 
@@ -263,7 +263,7 @@ GitHub Actions workflow Tests запускается на push в main, pull req
     │   ├── unit/
     │   ├── test_normalized_modules.py
     │   └── test_refactor.py
-    ├── tools/                    # вспомогательные инструменты
+    ├── tools/                    # probe_endpoints.py, cleanup_snapshots.py
     ├── requirements.txt
     ├── requirements-dev.txt
     └── pyproject.toml
