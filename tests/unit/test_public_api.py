@@ -32,6 +32,17 @@ class FakeGuildItemsModule:
             "counts": {"variants": 1, "instances": 2, "players": 2},
         }
 
+    def guild_heroes(self):
+        return {
+            "available": True,
+            "heroes": [{
+                "login": "alice", "display_name": "Alice", "guild_name": "Wolves",
+                "role_name": "Маг", "level": 12, "power": 1200,
+                "stats": {"hp": 500, "atk": 70, "mag": 90, "def": 40},
+            }],
+            "counts": {"heroes": 1, "players": 1, "guilds": 1},
+        }
+
 
 class FakeRegistry:
     def all(self):
@@ -81,6 +92,16 @@ class PublicApiTests(unittest.TestCase):
         self.assertTrue(body["available"])
         self.assertEqual(body["items"][0]["enhancement"], 3)
         self.assertEqual(body["counts"]["instances"], 2)
+
+    def test_guild_heroes_endpoint_returns_current_hero_stats(self):
+        response = self.client.get("/api/modules/guilds/heroes")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["available"])
+        self.assertEqual(body["heroes"][0]["power"], 1200)
+        self.assertEqual(body["heroes"][0]["stats"], {
+            "hp": 500, "atk": 70, "mag": 90, "def": 40,
+        })
 
     def test_public_status_remains_coarse_and_does_not_expose_debug_fields(self):
         response = self.client.get("/api/status")
