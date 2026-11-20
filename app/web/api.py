@@ -212,6 +212,15 @@ def guild_items(request: Request):
     return module.guild_items()
 
 
+@router.get("/modules/guilds/heroes")
+def guild_heroes(request: Request):
+    """Return the current public hero table from the guilds module's saved state."""
+    module = _module_or_404(request, "guilds")
+    if not getattr(module, "enabled", False):
+        raise HTTPException(404, "Данные гильдий недоступны")
+    return module.guild_heroes()
+
+
 @router.get("/modules/guilds/{guild_id}")
 def guild_detail(request: Request, guild_id: str):
     """Return a saved public guild card and full known roster, enriched with Twitch totals."""
