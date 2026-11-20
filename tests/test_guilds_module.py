@@ -385,6 +385,71 @@ class GuildsModuleTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_guild_heroes_returns_power_and_all_confirmed_stats_for_active_members(self):
+        detail = {
+            "ok": True,
+            "guild": {"id": 10, "name": "Wolves", "count": 2},
+            "members": [
+                {"login": "alice", "name": "Alice", "role": "member", "tid": "1001"},
+                {"login": "bob", "name": "Bob", "role": "member", "tid": "1002"},
+            ],
+        }
+
+        def hero_payload(login, tid, power, stats, role, role_name):
+            return {
+                "ok": True,
+                "tid": tid,
+                "hero": {
+                    "name": login, "role": role, "roleName": role_name,
+                    "level": 12, "power": power,
+                    "st": {**stats, "privateStat": 999},
+                },
+            }
+
+        async def run():
+            ctx, _ = self.context(lambda *_: {})
+            module = GuildsModule(ctx)
+            await module.initialize()
+            await module._save_index({
+                "ok": True,
+                "guilds": [{"id": 10, "name": "Wolves", "count": 2}],
+            })
+            await module._ingest_detail("10", detail)
+
+            for payload in (
+                hero_payload("alice", "1001", 1200,
+                             {"hp": 500, "atk": 70, "mag": 90, "def": 40},
+                             "mage", "Маг"),
+                hero_payload("bob", "1002", 900,
+                             {"hp": 450, "atk": 80, "mag": 5, "def": 55},
+                             "legionary", "Легионер"),
+            ):
+                login = payload["hero"]["name"]
+                hero = module._hero_detail(payload, login, payload["tid"])
+                self.assertIsNotNone(hero)
+                module._store_hero_state("10", login, login.title(), hero)
+
+            # A saved row without active membership must not appear in the public table.
+            module._store_hero_state("10", "former_member", "Former", {
+                "name": "former_member", "level": 10, "power": 5000,
+                "st": {"hp": 999, "atk": 999, "mag": 999, "def": 999},
+            })
+
+            listing = module.guild_heroes()
+            self.assertTrue(listing["available"])
+            self.assertEqual(listing["counts"], {"heroes": 2, "players": 2, "guilds": 1})
+            self.assertEqual([hero["login"] for hero in listing["heroes"]], ["alice", "bob"])
+            self.assertEqual(listing["heroes"][0]["power"], 1200)
+            self.assertEqual(listing["heroes"][0]["role_name"], "Маг")
+            self.assertEqual(listing["heroes"][0]["stats"], {
+                "hp": 500, "atk": 70, "mag": 90, "def": 40,
+            })
+            self.assertNotIn("privateStat", listing["heroes"][0]["stats"])
+            self.assertNotIn("tid", json.dumps(listing))
+            await module.close()
+
+        asyncio.run(run())
+
     def test_player_hero_uses_transient_tid_and_filters_the_payload(self):
         detail = {
             "ok": True,
