@@ -4,7 +4,7 @@ const state = {
   selectedModule: null, search: "", playerTimer: null,
   // Счётчики запросов: ответ устаревшего запроса не должен перезаписать свежий экран.
   seq: { players: 0, profile: 0, module: 0, activity: 0, auctionSearch: 0, auctionProfile: 0 },
-  guildItemsSeq: 0,
+  guildItemsSeq: 0, guildHeroesSeq: 0,
   currentPage: "players", auctionItemTimer: null,
 };
 
@@ -46,6 +46,8 @@ const BIOME_LABELS = {
 };
 let guildItemsSnapshot = null;
 let guildItemsView = { sort: "name", direction: "asc", rarity: "" };
+let guildHeroesSnapshot = null;
+let guildHeroesView = { sort: "power", direction: "desc" };
 
 const GEM_LABELS = {
   topaz: "Топаз", emerald: "Изумруд", amber: "Янтарь", sapphire: "Сапфир",
@@ -111,6 +113,35 @@ function bindNavigation() {
     state.selectedModule = null;
     showPage("items");
     loadGuildItems(true);
+  });
+
+  $(".nav-item[data-page='heroes']").addEventListener("click", () => {
+    state.selectedModule = null;
+    showPage("heroes");
+    loadGuildHeroes(true);
+  });
+
+  const heroesContainer = $("#guild-heroes-content");
+  heroesContainer.addEventListener("click", event => {
+    const sortButton = event.target.closest("[data-heroes-sort]");
+    if (sortButton) {
+      const key = sortButton.dataset.heroesSort;
+      if (guildHeroesView.sort === key) {
+        guildHeroesView.direction = guildHeroesView.direction === "asc" ? "desc" : "asc";
+      } else {
+        guildHeroesView.sort = key;
+        guildHeroesView.direction = ["level", "power", "stats.hp", "stats.atk", "stats.mag", "stats.def"].includes(key)
+          ? "desc" : "asc";
+      }
+      renderGuildHeroes();
+      return;
+    }
+    const playerButton = event.target.closest("[data-heroes-player]");
+    if (playerButton && heroesContainer.contains(playerButton)) {
+      const login = playerButton.dataset.heroesPlayer;
+      showPage("players");
+      loadPlayers().then(() => openPlayer(login));
+    }
   });
 
   const itemsContainer = $("#guild-items-content");
@@ -205,6 +236,42 @@ async function loadGuildItems(force = false) {
     if (seq !== state.guildItemsSeq) return;
     container.innerHTML = empty(
       "Не удалось загрузить предметы",
+      "Попробуйте обновить страницу или повторить запрос."
+    );
+  }
+}
+
+
+function renderGuildHeroes() {
+  if (!guildHeroesSnapshot) return;
+  $("#guild-heroes-content").innerHTML = window.guildHeroesUI.render(
+    guildHeroesSnapshot, guildHeroesView
+  );
+}
+
+async function loadGuildHeroes(force = false) {
+  const container = $("#guild-heroes-content");
+  if (guildHeroesSnapshot && !force) {
+    renderGuildHeroes();
+    return;
+  }
+  const seq = ++state.guildHeroesSeq;
+  container.innerHTML = '<div class="empty">Загружаем актуальные профили героев…</div>';
+  try {
+    const result = await api("/api/modules/guilds/heroes");
+    if (seq !== state.guildHeroesSeq) return;
+    guildHeroesSnapshot = result;
+    renderGuildHeroes();
+    if (!result.available) {
+      container.innerHTML = empty(
+        "Сохранённых профилей героев пока нет",
+        "Сбор данных начнётся в ближайших циклах обновления гильдий."
+      );
+    }
+  } catch {
+    if (seq !== state.guildHeroesSeq) return;
+    container.innerHTML = empty(
+      "Не удалось загрузить героев",
       "Попробуйте обновить страницу или повторить запрос."
     );
   }
@@ -1845,10 +1912,12 @@ function bindControls() {
     if (state.selectedModule) await loadModuleData(state.selectedModule);
     if (state.currentPage === "activity") await loadActivity();
     if (state.currentPage === "items") await loadGuildItems(true);
+    if (state.currentPage === "heroes") await loadGuildHeroes(true);
   });
   $("#module-reload").addEventListener("click", () => state.selectedModule && loadModuleData(state.selectedModule));
   $("#activity-reload").addEventListener("click", () => loadActivity());
   $("#guild-items-reload").addEventListener("click", () => loadGuildItems(true));
+  $("#guild-heroes-reload").addEventListener("click", () => loadGuildHeroes(true));
   $("#players-more").addEventListener("click", () => loadPlayers(false));
   $("#player-search").addEventListener("input", event => {
     state.search = event.target.value;
