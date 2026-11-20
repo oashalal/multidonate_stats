@@ -904,6 +904,82 @@ class GuildsModule(BaseModule):
         self.db.db.commit()
         return {"attempted": consumed, "updated": updated, "total": len(members)}
 
+    def guild_heroes(self) -> dict[str, Any]:
+        """Return the latest saved public hero state for active listed-guild members."""
+        stat_keys = ("hp", "atk", "mag", "def")
+        rows = self.db.db.execute("""
+            SELECT s.guild_id,s.login,s.display_name,s.role,s.level,s.power,
+                s.payload_json,s.updated_at,g.name AS guild_name
+            FROM guild_hero_states AS s
+            JOIN guilds AS g ON g.guild_id=s.guild_id AND g.is_listed=1
+            JOIN guild_memberships AS m
+              ON m.guild_id=s.guild_id AND m.login=s.login COLLATE NOCASE AND m.active=1
+            ORDER BY s.power DESC,s.login COLLATE NOCASE
+        """).fetchall()
+
+        heroes: list[dict[str, Any]] = []
+        guild_ids: set[str] = set()
+        logins: set[str] = set()
+        latest_update: str | None = None
+        for row in rows:
+            try:
+                payload = json.loads(row["payload_json"])
+            except (TypeError, ValueError):
+                payload = {}
+            if not isinstance(payload, dict):
+                payload = {}
+            raw_stats = payload.get("st")
+            if not isinstance(raw_stats, dict):
+                raw_stats = {}
+
+            stats: dict[str, int | float | None] = {}
+            for key in stat_keys:
+                value = raw_stats.get(key)
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    stats[key] = None
+                    continue
+                number = float(value)
+                stats[key] = (
+                    int(number) if number.is_integer() else number
+                ) if math.isfinite(number) else None
+
+            role = _text(row["role"], 32) or _text(payload.get("role"), 32)
+            role_name = _text(payload.get("roleName"), 80) or role
+            login = str(row["login"])
+            guild_id = str(row["guild_id"])
+            heroes.append({
+                "login": login,
+                "display_name": (
+                    _text(row["display_name"], 80)
+                    or _text(payload.get("name"), 64)
+                    or login
+                ),
+                "guild_id": guild_id,
+                "guild_name": _text(row["guild_name"], 120) or guild_id,
+                "role": role,
+                "role_name": role_name,
+                "level": row["level"],
+                "power": row["power"],
+                "stats": stats,
+                "updated_at": row["updated_at"],
+            })
+            guild_ids.add(guild_id)
+            logins.add(login.casefold())
+            updated_at = row["updated_at"]
+            if updated_at and (latest_update is None or updated_at > latest_update):
+                latest_update = updated_at
+
+        return {
+            "available": bool(heroes),
+            "heroes": heroes,
+            "counts": {
+                "heroes": len(heroes),
+                "players": len(logins),
+                "guilds": len(guild_ids),
+            },
+            "updated_at": latest_update,
+        }
+
     def guild_items(self) -> dict[str, Any]:
         """Aggregate identical current equipped-item variants across active guild members."""
         rows = self.db.db.execute("""
