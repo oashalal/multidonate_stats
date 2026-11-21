@@ -621,6 +621,16 @@ a.twitch-chip:hover { background: rgba(145,70,255,.28); }
 .guild-detail-meta { display: flex; flex-wrap: wrap; gap: 7px 16px; color: var(--muted); font-size: 10px; }
 .guild-detail-description { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #cbd7e6; font-size: 12px; line-height: 1.6; }
 .guild-detail-members-head { margin: 8px 0 0; }
+.guild-detail-squads-head { margin-top: 12px; }
+.guild-detail-squads { min-width: 0; }
+.guild-detail-squads .data-table td { vertical-align: top; white-space: normal; }
+.guild-squad-roster { display: flex; flex-wrap: wrap; align-items: start; gap: 5px; min-width: 220px; }
+.guild-squad-player {
+  display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 3px 6px;
+  max-width: 260px; padding: 4px 7px; border: 1px solid rgba(125,155,196,.13);
+  border-radius: 7px; background: rgba(125,155,196,.055); font-size: 10px;
+}
+.guild-squad-player small { color: var(--muted); font-size: 9px; white-space: nowrap; }
 .guild-detail-members-head h3 { margin: 0; font-size: 14px; }
 .guild-detail-members-head p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
 .guild-detail-members-controls { display: flex; align-items: center; justify-content: flex-end; margin: -5px 0 0; }
