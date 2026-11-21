@@ -1381,6 +1381,9 @@ function guildRankingRow(row) {
   const levels = row.total_player_levels == null
     ? "—"
     : `${numberText(row.total_player_levels)}<small class="cell-sub">${numberText(row.players_with_level)} с известным уровнем</small>`;
+  const averageLevel = row.average_player_level == null
+    ? `—<small class="cell-sub">нет известных уровней</small>`
+    : `${numberText(row.average_player_level)}<small class="cell-sub">${numberText(row.players_with_level)} из ${numberText(row.known_member_count)} с уровнем</small>`;
   const followers = row.followers_total == null
     ? `—<small class="cell-sub">${row.roster_complete === false ? "состав неполный" : "нет полного набора данных"}</small>`
     : numberText(row.followers_total);
@@ -1399,6 +1402,7 @@ function guildRankingRow(row) {
     <td>${numberText(row.guild_level)}</td>
     <td>${numberText(row.guild_xp)}</td>
     <td>${numberText(row.member_count)}</td>
+    <td>${averageLevel}</td>
     <td>${heroPower}</td>
     <td>${followers}</td>
     <td>${arenaRating}</td>
@@ -1448,7 +1452,7 @@ function renderGuildMembersTable(members) {
       label: "Участник",
       render: member => `<button type="button" class="text-link" data-player="${escapeHtml(member.login)}">${escapeHtml(member.display_name || member.login)}</button><small class="cell-sub">@${escapeHtml(member.login)}</small>`,
     },
-    { label: "Сила героя", render: member => numberText(member.hero_power) },
+    { label: "Сила героя", render: member => `<strong class="guild-member-power">${numberText(member.hero_power)}</strong>` },
     {
       label: "Рейтинг арены",
       render: member => member.arena_rating == null
@@ -1542,6 +1546,7 @@ function renderGuildRanking(ranking) {
     ["guild_xp", "Опыт гильдии"],
     ["guild_level", "Уровень гильдии"],
     ["member_count", "Количество участников"],
+    ["average_player_level", "Средний уровень участников"],
     ["hero_power_total", "Сумма силы героев участников"],
     ["followers_total", "Сумма фолловеров участников"],
     ["arena_rating_total", "Суммарный рейтинг участников арены"],
@@ -1574,17 +1579,17 @@ function renderGuildRanking(ranking) {
         <table class="data-table guild-ranking-table">
           <thead><tr>
             <th scope="col">Гильдия</th><th scope="col">Уровень</th><th scope="col">Опыт</th>
-            <th scope="col">Участники</th><th scope="col">Сила героев Σ</th><th scope="col">Фолловеры Σ</th><th scope="col">Рейтинг арены Σ</th>
+            <th scope="col">Участники</th><th scope="col">Средний уровень</th><th scope="col">Сила героев Σ</th><th scope="col">Фолловеры Σ</th><th scope="col">Рейтинг арены Σ</th>
             <th scope="col">Активность Σ · 7 дней</th><th scope="col">Активность Σ · 24 ч</th>
             <th scope="col">Активные лоты</th>
             <th scope="col">Ячейки шахты</th><th scope="col">Сообщения</th><th scope="col">Сумма уровней персонажей Σ</th>
           </tr></thead>
           <tbody data-guild-ranking-rows>
-            ${rows.length ? rows.slice(0, 15).map(guildRankingRow).join("") : '<tr><td colspan="13">Пока нет гильдий. Данные появятся после первого успешного опроса каталога.</td></tr>'}
+            ${rows.length ? rows.slice(0, 15).map(guildRankingRow).join("") : '<tr><td colspan="14">Пока нет гильдий. Данные появятся после первого успешного опроса каталога.</td></tr>'}
           </tbody>
         </table>
       </div>
-      <p class="guild-ranking-note">В таблице показываются первые 15 гильдий после применения поиска и сортировки. Сила героев — сумма последних сохранённых показателей силы; число игроков с загруженными профилями указано под значением, поэтому до завершения обхода гильдии сумма может быть частичной. Активность — сумма уникальных 30-минутных интервалов участников за скользящие 7 дней и 24 часа. Рейтинг арены — сумма последних известных рейтингов после боя; под ней указано число участников, вошедших в расчёт. При неполном архиве или составе это сумма по известным участникам, а не по всей гильдии. Число участников берётся из публичной карточки; при отсутствии значения используется известный активный состав. Фолловеры суммируются только по полному составу, если проверены все каналы.</p>
+      <p class="guild-ranking-note">В таблице показываются первые 15 гильдий после применения поиска и сортировки. Средний уровень — среднее арифметическое известных уровней участников; рядом указано число учтённых игроков, неизвестные уровни не считаются нулевыми. Сила героев — сумма последних сохранённых показателей силы; число игроков с загруженными профилями указано под значением, поэтому до завершения обхода гильдии сумма может быть частичной. Активность — сумма уникальных 30-минутных интервалов участников за скользящие 7 дней и 24 часа. Рейтинг арены — сумма последних известных рейтингов после боя; под ней указано число участников, вошедших в расчёт. При неполном архиве или составе это сумма по известным участникам, а не по всей гильдии. Число участников берётся из публичной карточки; при отсутствии значения используется известный активный состав. Фолловеры суммируются только по полному составу, если проверены все каналы.</p>
       <p class="guild-ranking-note" data-guild-ranking-sources>${sourceNote} Значение «—» означает, что источник или данные недоступны; ноль означает подтверждённое отсутствие записей.</p>
       <dialog class="guild-detail-dialog" data-guild-dialog aria-labelledby="guild-detail-title">
         <div class="guild-detail-dialog-head">
