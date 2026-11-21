@@ -610,6 +610,150 @@ class ArenaModule(BaseModule):
                 }
         return result
 
+    def guild_member_latest_squads(self, logins: set[str]) -> list[dict[str, Any]]:
+        """Return unique latest public fight-side rosters among the supplied guild members."""
+        normalized = sorted({
+            login.casefold()
+            for raw in logins
+            if (login := valid_login(raw))
+        })
+        if not normalized:
+            return []
+
+        db = self.db.db
+        squads_by_roster: dict[tuple[str, ...], dict[str, Any]] = {}
+
+        # Keep each IN clause below SQLite's usual bound-parameter limit.
+        for offset in range(0, len(normalized), 400):
+            batch = normalized[offset:offset + 400]
+            placeholders = ",".join("?" for _ in batch)
+            rows = db.execute(
+                f"""
+                WITH ranked_members AS (
+                    SELECT p.login, p.display_name AS guild_display_name,
+                           p.fight_id, p.side, f.at_ms, side.won,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY p.login COLLATE NOCASE
+                               ORDER BY COALESCE(f.at_ms, 0) DESC, f.fight_id DESC
+                           ) AS rank_pos
+                    FROM arena_participants AS p
+                    JOIN arena_fights AS f ON f.fight_id = p.fight_id
+                    JOIN arena_fight_sides AS side
+                      ON side.fight_id = p.fight_id AND side.side = p.side
+                    WHERE p.login COLLATE NOCASE IN ({placeholders})
+                      AND f.is_test = 0 AND f.is_bot = 0
+                )
+                SELECT latest.login AS guild_login, latest.guild_display_name,
+                       latest.fight_id, latest.side, latest.at_ms, latest.won,
+                       p.unit_key, p.login AS member_login, p.display_name,
+                       p.role, p.level, p.line
+                FROM ranked_members AS latest
+                JOIN arena_participants AS p
+                  ON p.fight_id = latest.fight_id AND p.side = latest.side
+                WHERE latest.rank_pos = 1
+                ORDER BY COALESCE(latest.at_ms, 0) DESC, latest.fight_id DESC,
+                         COALESCE(p.line, 999), p.display_name COLLATE NOCASE, p.unit_key
+                """,
+                tuple(batch),
+            ).fetchall()
+
+            fight_sides: dict[tuple[int, str], dict[str, Any]] = {}
+            for row in rows:
+                fight_id = int(row["fight_id"])
+                side = str(row["side"])
+                fight_key = (fight_id, side)
+                squad = fight_sides.setdefault(fight_key, {
+                    "fight_id": fight_id,
+                    "at_ms": int(row["at_ms"]) if row["at_ms"] is not None else None,
+                    "side": side,
+                    "result": int(row["won"]) if row["won"] is not None else None,
+                    "members_by_unit": {},
+                    "guild_members": {},
+                })
+
+                unit_key = str(row["unit_key"])
+                if unit_key not in squad["members_by_unit"]:
+                    member_login = valid_login(row["member_login"])
+                    member = {
+                        "login": member_login.casefold() if member_login else None,
+                        "display_name": str(row["display_name"] or member_login or "Неизвестный боец"),
+                        "role": row["role"],
+                        "level": int(row["level"]) if row["level"] is not None else None,
+                        "line": int(row["line"]) if row["line"] is not None else None,
+                    }
+                    squad["members_by_unit"][unit_key] = member
+
+                guild_login = valid_login(row["guild_login"])
+                if guild_login:
+                    key = guild_login.casefold()
+                    squad["guild_members"][key] = {
+                        "login": key,
+                        "display_name": str(row["guild_display_name"] or guild_login),
+                    }
+
+            for raw_squad in fight_sides.values():
+                members = sorted(
+                    raw_squad["members_by_unit"].values(),
+                    key=lambda member: (
+                        member["line"] if member["line"] is not None else 999,
+                        member["display_name"].casefold(),
+                        member["login"] or "",
+                    ),
+                )
+                guild_members = sorted(
+                    raw_squad["guild_members"].values(),
+                    key=lambda member: member["login"],
+                )
+                # The same roster can be the latest team for several guild members.
+                # Use its complete participant identities as a stable deduplication key.
+                identity = tuple(sorted(
+                    "login:" + member["login"]
+                    if member["login"]
+                    else "other:" + "|".join((
+                        member["display_name"].casefold(),
+                        str(member["role"] or "").casefold(),
+                        str(member["level"] if member["level"] is not None else ""),
+                    ))
+                    for member in members
+                ))
+                if not identity:
+                    identity = (f"fight:{raw_squad['fight_id']}:{raw_squad['side']}",)
+
+                squad = {
+                    "fight_id": raw_squad["fight_id"],
+                    "at_ms": raw_squad["at_ms"],
+                    "side": raw_squad["side"],
+                    "result": raw_squad["result"],
+                    "participant_count": len(members),
+                    "guild_members": guild_members,
+                    "members": members,
+                }
+                existing = squads_by_roster.get(identity)
+                if existing is None:
+                    squads_by_roster[identity] = squad
+                    continue
+
+                combined_guild_members = {
+                    member["login"]: member
+                    for member in existing["guild_members"] + guild_members
+                }
+                existing_order = (existing["at_ms"] or 0, existing["fight_id"])
+                squad_order = (squad["at_ms"] or 0, squad["fight_id"])
+                if squad_order > existing_order:
+                    squad["guild_members"] = sorted(
+                        combined_guild_members.values(), key=lambda member: member["login"]
+                    )
+                    squads_by_roster[identity] = squad
+                else:
+                    existing["guild_members"] = sorted(
+                        combined_guild_members.values(), key=lambda member: member["login"]
+                    )
+
+        return sorted(
+            squads_by_roster.values(),
+            key=lambda squad: (-(squad["at_ms"] or 0), -squad["fight_id"], squad["side"]),
+        )
+
     async def _fetch_fight(self, fight_id: int) -> dict[str, Any] | None:
         try:
             raw = await self.ctx.api.get_json("/api/arena/fight", params={"id": fight_id})

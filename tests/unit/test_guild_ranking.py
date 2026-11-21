@@ -192,6 +192,21 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                                ) VALUES(?,?,?,?,?)""",
                             (fight_id, f"unit-{fight_id}", side, login, login.title()),
                         )
+                    # Alice and Bob share their latest defending team. The card
+                    # must show that team only once, not once per guild member.
+                    arena_db.execute(
+                        """INSERT INTO arena_participants(
+                               fight_id,unit_key,side,login,display_name
+                           ) VALUES(102,'unit-102-bob','def','bob','Bob')"""
+                    )
+                    arena_db.execute(
+                        """INSERT INTO arena_participants(
+                               fight_id,unit_key,side,login,display_name
+                           ) VALUES(102,'unit-102-partner','def','partner','Partner')"""
+                    )
+                    arena_db.execute(
+                        "UPDATE arena_fight_sides SET won=1 WHERE fight_id=102 AND side='def'"
+                    )
                     arena_db.commit()
 
                     arena_ratings = modules["arena"].guild_member_metrics(
@@ -199,8 +214,8 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     )
                     self.assertEqual(arena_ratings["alice"]["arena_rating"], 1035)
                     self.assertEqual(arena_ratings["alice"]["arena_rating_at_ms"], 1300)
-                    self.assertEqual(arena_ratings["bob"]["arena_rating"], 885)
-                    self.assertEqual(arena_ratings["bob"]["arena_rating_at_ms"], 1100)
+                    self.assertEqual(arena_ratings["bob"]["arena_rating"], 1035)
+                    self.assertEqual(arena_ratings["bob"]["arena_rating_at_ms"], 1300)
                     self.assertIsNone(arena_ratings["carol"]["arena_rating"])
                     self.assertEqual(arena_ratings["carol"]["arena_rating_at_ms"], 1400)
                     self.assertNotIn("unknown", arena_ratings)
@@ -228,7 +243,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     self.assertEqual(rows["1"]["chat_messages"], 3)
                     self.assertEqual(rows["1"]["total_player_levels"], 8)
                     self.assertEqual(rows["1"]["players_with_level"], 1)
-                    self.assertEqual(rows["1"]["arena_rating_total"], 1920)
+                    self.assertEqual(rows["1"]["arena_rating_total"], 2070)
                     self.assertEqual(rows["1"]["players_with_arena_rating"], 2)
                     self.assertEqual(rows["1"]["guild_level"], 8)
                     self.assertEqual(rows["1"]["guild_xp"], 12000)
@@ -251,8 +266,28 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                         for member in card["members"]
                     }
                     self.assertEqual(card_ratings["alice"], (1035, 1300))
-                    self.assertEqual(card_ratings["bob"], (885, 1100))
+                    self.assertEqual(card_ratings["bob"], (1035, 1300))
                     self.assertTrue(card["sources"]["arena"])
+
+                    self.assertEqual(len(card["latest_squads"]), 1)
+                    latest_squad = card["latest_squads"][0]
+                    self.assertEqual(
+                        (latest_squad["fight_id"], latest_squad["side"], latest_squad["result"]),
+                        (102, "def", 1),
+                    )
+                    self.assertEqual(
+                        [member["login"] for member in latest_squad["guild_members"]],
+                        ["alice", "bob"],
+                    )
+                    self.assertEqual(
+                        [member["display_name"] for member in latest_squad["guild_members"]],
+                        ["Alice", "Bob"],
+                    )
+                    self.assertEqual(
+                        [member["login"] for member in latest_squad["members"]],
+                        ["alice", "bob", "partner"],
+                    )
+                    self.assertEqual(latest_squad["participant_count"], 3)
 
                     self.assertEqual(rows["2"]["activity_windows_7d"], 1)
                     self.assertEqual(rows["2"]["activity_windows_24h"], 1)
@@ -262,7 +297,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     self.assertEqual(rows["2"]["chat_messages"], 3)
                     self.assertEqual(rows["2"]["total_player_levels"], 10)
                     self.assertEqual(rows["2"]["players_with_level"], 1)
-                    self.assertEqual(rows["2"]["arena_rating_total"], 885)
+                    self.assertEqual(rows["2"]["arena_rating_total"], 1035)
                     self.assertEqual(rows["2"]["players_with_arena_rating"], 1)
                     # A still-pending Twitch lookup keeps the whole guild total unknown.
                     self.assertIsNone(rows["2"]["followers_total"])

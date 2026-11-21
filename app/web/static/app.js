@@ -1465,9 +1465,67 @@ function renderGuildMembersTable(members) {
   return table(headers, members, "В сохранённом публичном составе пока нет участников.");
 }
 
+function renderGuildSquadPlayers(rows, includeDetails = true) {
+  if (!Array.isArray(rows) || !rows.length) return "—";
+  const roleLabels = {
+    warrior: "Воин", mage: "Маг", priest: "Жрец", rogue: "Разбойник",
+    ranger: "Лучник", paladin: "Паладин", druid: "Друид", necromancer: "Некромант",
+  };
+  return '<div class="guild-squad-roster">' + rows.map(member => {
+    const label = escapeHtml(member.display_name || member.login || "Неизвестный боец");
+    const name = member.login
+      ? '<button type="button" class="text-link" data-player="' + escapeHtml(member.login) + '">' + label + '</button>'
+      : '<span>' + label + '</span>';
+    const detail = includeDetails
+      ? [roleLabels[member.role] || member.role, member.level != null ? "ур. " + numberText(member.level) : null]
+          .filter(Boolean).join(" · ")
+      : "";
+    return '<span class="guild-squad-player">' + name +
+      (detail ? '<small>' + escapeHtml(detail) + '</small>' : '') + '</span>';
+  }).join("") + '</div>';
+}
+
+function renderGuildLatestSquads(squads, unavailableText) {
+  return table([
+    {
+      label: "Последний бой",
+      render: squad => '<strong>#' + numberText(squad.fight_id) + '</strong>' +
+        '<small class="cell-sub">' + escapeHtml(dateText(squad.at_ms)) + '</small>',
+    },
+    {
+      label: "Сторона / исход",
+      render: squad => {
+        const side = squad.side === "atk" ? "Атака" : squad.side === "def" ? "Защита" : "—";
+        const result = squad.result == null
+          ? "Исход неизвестен"
+          : ({ 1: "Победа", 0: "Поражение", 2: "Ничья" })[Number(squad.result)] || "Исход неизвестен";
+        return escapeHtml(side) + '<small class="cell-sub">' + escapeHtml(result) + '</small>';
+      },
+    },
+    {
+      label: "Участники гильдии",
+      render: squad => renderGuildSquadPlayers(squad.guild_members, false),
+    },
+    {
+      label: "Состав отряда",
+      render: squad => {
+        const members = Array.isArray(squad.members) ? squad.members : [];
+        return '<strong>' + numberText(squad.participant_count ?? members.length) + ' бойца</strong>' +
+          renderGuildSquadPlayers(members, true);
+      },
+    },
+  ], squads, unavailableText);
+}
+
 function renderGuildDetail(data) {
   const guild = data.guild || {};
   const members = Array.isArray(data.members) ? data.members : [];
+  const latestSquads = Array.isArray(data.latest_squads) ? data.latest_squads : [];
+  const latestSquadsEmptyText = data.latest_squads == null
+    ? (data.sources?.arena
+      ? "Не удалось прочитать архив арены. Остальные данные карточки доступны."
+      : "Архив арены выключен или не подключён.")
+    : "В архиве пока нет сохранённых рейтинговых боёв участников.";
   const rosterStatus = guild.roster_complete === true
     ? "Состав подтверждён полным публичным снимком."
     : guild.roster_complete === false
@@ -1485,6 +1543,7 @@ function renderGuildDetail(data) {
     ? "Показатель силы пока не собран ни для одного участника."
     : `Сила суммируется по последним сохранённым профилям: ${numberText(guild.players_with_hero_power)} из ${numberText(members.length)} участников имеют данные.`;
   const memberRows = renderGuildMembersTable(sortGuildMembers(members));
+  const squadsTable = renderGuildLatestSquads(latestSquads, latestSquadsEmptyText);
   const description = guild.description
     ? `<p class="guild-detail-description">${escapeHtml(guild.description)}</p>`
     : "";
@@ -1508,6 +1567,12 @@ function renderGuildDetail(data) {
       <p class="guild-ranking-note">${escapeHtml(rosterStatus)} ${escapeHtml(followerNote)}</p>
       <p class="guild-ranking-note">${escapeHtml(ratingNote)}</p>
       <p class="guild-ranking-note">${escapeHtml(heroPowerNote)}</p>
+      <div class="panel-head guild-detail-members-head guild-detail-squads-head">
+        <div><h3>Последние отряды участников</h3><p>Последний публичный рейтинговый бой каждого участника; одинаковые составы сведены в одну строку</p></div>
+        <span class="count-chip">${numberText(latestSquads.length)}</span>
+      </div>
+      <p class="guild-ranking-note">Показан полный состав стороны, включая союзников не из этой гильдии. В колонке слева указаны участники гильдии, чей последний бой соответствует этому отряду.</p>
+      <div class="guild-detail-squads">${squadsTable}</div>
       <div class="panel-head guild-detail-members-head">
         <div><h3>Участники</h3><p>Можно сортировать по рейтингу арены, силе героя или активности</p></div>
         <span class="count-chip">${numberText(members.length)}</span>
