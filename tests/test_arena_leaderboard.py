@@ -220,6 +220,13 @@ def test_player_profile_uses_latest_public_level_and_counts_attack_and_defence()
     """)
     db.execute("UPDATE arena_fights SET at_ms=fight_id * 1000")
     db.execute("UPDATE arena_participants SET level=CASE WHEN login='alpha' THEN fight_id + 4 ELSE fight_id + 2 END")
+    db.execute("UPDATE arena_participants SET line=2 WHERE fight_id=8 AND login='alpha'")
+    db.execute(
+        """INSERT INTO arena_participants (
+               fight_id,side,login,display_name,role,damage_dealt,damage_received,
+               healing_done,kills,deaths,max_hp,starting_hp,level,line
+           ) VALUES (8,'atk','ally','Ally','priest',20,10,50,0,0,700,700,8,1)"""
+    )
 
     profile = asyncio.run(module.player_profile("alpha"))
 
@@ -227,3 +234,12 @@ def test_player_profile_uses_latest_public_level_and_counts_attack_and_defence()
     assert profile["stats"]["level"] == 12
     assert profile["stats"]["attack_fights"] == 8
     assert profile["stats"]["defense_fights"] == 0
+
+    latest_team = profile["latest_team"]
+    assert latest_team["fight_id"] == 8
+    assert latest_team["side"] == "atk"
+    assert latest_team["result"] == "loss"
+    assert [member["login"] for member in latest_team["members"]] == ["ally", "alpha"]
+    assert latest_team["members"][0]["role"] == "priest"
+    assert latest_team["members"][1]["is_current"] is True
+    assert "beta" not in [member["login"] for member in latest_team["members"]]
