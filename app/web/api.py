@@ -40,6 +40,18 @@ def _guild_source_metrics(request: Request, module_id: str, logins: set[str]):
         return None
 
 
+def _guild_source_latest_squads(request: Request, logins: set[str]):
+    """Read unique latest public arena rosters through the arena module."""
+    source = request.app.state.module_registry.get("arena")
+    if source is None or not source.enabled:
+        return None
+    try:
+        return source.guild_member_latest_squads(logins)
+    except Exception as exc:  # noqa: BLE001 - the rest of the guild card remains useful
+        log.error("Последние отряды гильдии: архив арены недоступен (%s)", type(exc).__name__)
+        return None
+
+
 def _guild_followers_total(twitch_metrics, members: list[str], roster_complete: bool | None):
     """Only report a total when both the roster and every member's Twitch value are known."""
     if twitch_metrics is None or roster_complete is not True:
@@ -237,6 +249,7 @@ def guild_detail(request: Request, guild_id: str):
     logins = {str(member["login"]).casefold() for member in members}
     twitch_metrics = _guild_source_metrics(request, "twitch", logins)
     arena_metrics = _guild_source_metrics(request, "arena", logins)
+    latest_squads = _guild_source_latest_squads(request, logins)
     activity_now = datetime.now(timezone.utc)
     activity_7d = request.app.state.core_db.get_activity_windows_for_logins(
         logins,
@@ -279,6 +292,7 @@ def guild_detail(request: Request, guild_id: str):
         "activity": True,
         "arena": arena_metrics is not None,
     }
+    profile["latest_squads"] = latest_squads
     return profile
 
 
