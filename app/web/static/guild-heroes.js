@@ -83,6 +83,7 @@
       ? updatedAt.toLocaleString("ru-RU") : "ещё не обновлялось";
 
     const headers = [
+      '<th scope="col" class="guild-heroes-index">№</th>',
       sortButton("Игрок", "display_name", sortKey, direction),
       sortButton("Гильдия", "guild_name", sortKey, direction),
       sortButton("Класс", "role_name", sortKey, direction),
@@ -92,7 +93,7 @@
       return sortButton(stat.label, "stats." + stat.key, sortKey, direction);
     })).join("");
 
-    const body = sorted.length ? sorted.map(function (hero) {
+    const body = sorted.length ? sorted.map(function (hero, index) {
       const login = String(hero.login || "");
       const displayName = hero.display_name || login || "Игрок";
       const role = hero.role_name || ROLE_LABELS[hero.role] || hero.role || "—";
@@ -103,6 +104,7 @@
           "</td>";
       }).join("");
       return "<tr>" +
+        '<td class="guild-heroes-index">' + String(index + 1) + "</td>" +
         '<td class="guild-heroes-player"><button type="button" class="text-link" data-heroes-player="' +
           escapeHtml(login) + '">' + escapeHtml(displayName) + "</button>" +
           '<small>@' + escapeHtml(login) + "</small></td>" +
@@ -111,7 +113,7 @@
         '<td class="guild-heroes-stat">' + escapeHtml(numberText(hero.level)) + "</td>" +
         '<td class="guild-heroes-power">' + escapeHtml(numberText(hero.power)) + "</td>" +
         statCells + "</tr>";
-    }).join("") : '<tr><td colspan="9">Сохранённых профилей героев пока нет.</td></tr>';
+    }).join("") : '<tr><td colspan="10">Сохранённых профилей героев пока нет.</td></tr>';
 
     return '<div class="guild-heroes-summary">' +
       '<span>Героев: <strong>' + escapeHtml(numberText(counts.heroes == null ? heroes.length : counts.heroes)) + "</strong></span>" +
