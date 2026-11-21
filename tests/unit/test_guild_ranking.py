@@ -280,6 +280,10 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                         ["alice", "bob"],
                     )
                     self.assertEqual(
+                        [member["display_name"] for member in latest_squad["guild_members"]],
+                        ["Alice", "Bob"],
+                    )
+                    self.assertEqual(
                         [member["login"] for member in latest_squad["members"]],
                         ["alice", "bob", "partner"],
                     )
