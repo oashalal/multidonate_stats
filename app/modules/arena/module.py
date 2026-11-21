@@ -630,7 +630,8 @@ class ArenaModule(BaseModule):
             rows = db.execute(
                 f"""
                 WITH ranked_members AS (
-                    SELECT p.login, p.fight_id, p.side, f.at_ms, side.won,
+                    SELECT p.login, p.display_name AS guild_display_name,
+                           p.fight_id, p.side, f.at_ms, side.won,
                            ROW_NUMBER() OVER (
                                PARTITION BY p.login COLLATE NOCASE
                                ORDER BY COALESCE(f.at_ms, 0) DESC, f.fight_id DESC
@@ -642,7 +643,7 @@ class ArenaModule(BaseModule):
                     WHERE p.login COLLATE NOCASE IN ({placeholders})
                       AND f.is_test = 0 AND f.is_bot = 0
                 )
-                SELECT latest.login AS guild_login,
+                SELECT latest.login AS guild_login, latest.guild_display_name,
                        latest.fight_id, latest.side, latest.at_ms, latest.won,
                        p.unit_key, p.login AS member_login, p.display_name,
                        p.role, p.level, p.line
@@ -687,7 +688,7 @@ class ArenaModule(BaseModule):
                     key = guild_login.casefold()
                     squad["guild_members"][key] = {
                         "login": key,
-                        "display_name": str(row["display_name"] or guild_login),
+                        "display_name": str(row["guild_display_name"] or guild_login),
                     }
 
             for raw_squad in fight_sides.values():
