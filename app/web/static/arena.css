@@ -316,6 +316,69 @@
 .arena-profile-hero { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 19px 22px; border: 1px solid rgba(139, 156, 255, .2); border-radius: 15px; background: linear-gradient(110deg, rgba(139, 156, 255, .11), rgba(94, 224, 194, .055)); }
 .arena-profile-hero h3 { margin: 0; font-size: 18px; }
 .arena-profile-hero p { margin: 5px 0 0; color: var(--arena-muted); font-size: 11px; }
+
+.arena-last-team { min-width: 0; }
+.arena-last-team .arena-card-heading { align-items: center; margin-bottom: 12px; }
+.arena-last-team .arena-card-heading h4 { font-size: 14px; }
+.arena-last-team .arena-card-heading .arena-result-pill { flex: 0 0 auto; }
+.arena-last-team-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.arena-team-member {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--arena-border);
+  border-radius: 10px;
+  background: rgba(100, 115, 145, .045);
+}
+.arena-team-member.is-current {
+  border-color: rgba(94, 224, 194, .38);
+  background: rgba(94, 224, 194, .055);
+}
+.arena-team-member-index {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--arena-muted);
+  background: rgba(130, 145, 175, .13);
+  font-size: 10px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.arena-team-member-main { min-width: 0; }
+.arena-team-member-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.arena-team-member-name .arena-player-link {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arena-team-member-name > small {
+  flex: 0 0 auto;
+  color: var(--arena-accent-2);
+  font-size: 9px;
+  font-weight: 700;
+}
+.arena-team-member-role,
+.arena-team-member-stats {
+  margin-top: 4px;
+  color: var(--arena-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.arena-team-member-stats { font-variant-numeric: tabular-nums; }
 .arena-profile-rating { text-align: right; }
 .arena-profile-rating strong { display: block; color: var(--arena-accent-2); font-size: 24px; font-variant-numeric: tabular-nums; }
 .arena-profile-rating span { color: var(--arena-muted); font-size: 10px; }
@@ -397,7 +460,8 @@
   .arena-table-footer { align-items: start; flex-direction: column; }
   .arena-record-grid,
   .arena-chart-grid,
-  .arena-profile-grid { grid-template-columns: minmax(0, 1fr); }
+  .arena-profile-grid,
+  .arena-last-team-grid { grid-template-columns: minmax(0, 1fr); }
   .arena-profile-hero { padding: 16px; }
   .arena-profile-rating strong { font-size: 20px; }
   .arena-donut { width: 110px; height: 110px; flex-basis: 110px; }

@@ -146,8 +146,21 @@ test("arena player profile renders performance, opponents and fight history", ()
     actions: [{ action_name: "Fireball", event_type: "act", uses: 5, damage: 300, healing: 0 }],
     opponents: [{ login: "rival", display_name: "Rival", fights: 2, wins: 1, losses: 1, win_rate: 50 }],
     fights: [{ fight_id: 42, at: 1795000000000, result: "win", role: "mage", my_rating_delta: 5, damage_dealt: 250, damage_received: 80, healing_done: 10, kills: 2, deaths: 0, opponents: ["rival"] }],
+    latest_team: {
+      fight_id: 42, at: 1795000000000, side: "atk", result: "win",
+      members: [
+        { login: "alpha", display_name: "Alpha", role: "mage", level: 19, line: 1, damage_dealt: 250, healing_done: 10, kills: 2, deaths: 0, is_current: true },
+        { login: "ally", display_name: "Ally", role: "priest", level: 17, line: 2, damage_dealt: 40, healing_done: 90, kills: 0, deaths: 1, is_current: false },
+      ],
+    },
   });
   assert.ok(html.includes("Результаты боёв"));
+  assert.ok(html.includes("Команда последнего боя"));
+  assert.ok(html.includes("Матч #42"));
+  assert.ok(html.includes("Атака"));
+  assert.ok(html.includes('data-player="ally"'));
+  assert.ok(html.includes("Лечение: 90"));
+  assert.ok(html.includes(">Вы</small>"));
   assert.ok(html.includes("Ур. 19"));
   assert.ok(html.includes("Атака / защита"));
   assert.ok(html.includes("Классы игрока"));
@@ -155,6 +168,8 @@ test("arena player profile renders performance, opponents and fight history", ()
   assert.ok(html.includes('class="arena-data-table arena-profile-compact-table arena-profile-opponents-table"'));
   const css = fs.readFileSync(path.join(__dirname, "../../app/web/static/arena.css"), "utf8");
   assert.ok(css.includes(".arena-profile-compact-scroll { width: fit-content; max-width: 100%; }"));
+  assert.ok(css.includes(".arena-last-team-grid"));
+  assert.ok(css.includes(".arena-team-member.is-current"));
   assert.ok(css.includes("width: max-content;\n  min-width: 0;\n  table-layout: auto;"));
   assert.ok(html.includes("Fireball"));
   assert.ok(html.includes("История боёв"));
