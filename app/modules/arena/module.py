@@ -1449,7 +1449,10 @@ class ArenaModule(BaseModule):
     async def player_profile(self, login: str) -> dict[str, Any]:
         normalized = valid_login(login)
         if not normalized:
-            return {"available": False, "stats": {}, "fights": [], "actions": [], "opponents": []}
+            return {
+                "available": False, "stats": {}, "fights": [],
+                "actions": [], "opponents": [], "latest_team": None,
+            }
         db = self.db.db
         aggregate = db.execute(
             """SELECT COUNT(*) AS fights,
@@ -1487,7 +1490,10 @@ class ArenaModule(BaseModule):
         ).fetchone()
         total = int(aggregate["fights"] or 0)
         if not total:
-            return {"available": False, "stats": {}, "fights": [], "actions": [], "opponents": []}
+            return {
+                "available": False, "stats": {}, "fights": [],
+                "actions": [], "opponents": [], "latest_team": None,
+            }
 
         stats = dict(aggregate)
         for key in (
@@ -1605,6 +1611,33 @@ class ArenaModule(BaseModule):
             item["at"] = item.pop("at_ms")
             fights.append(item)
 
+        # The first history row is the player's latest public ranked fight.
+        # Reuse its fight ID and side so the displayed lineup cannot drift from
+        # the battle date/result shown in the profile history.
+        latest_team = None
+        if history_rows:
+            latest_fight = history_rows[0]
+            team_rows = db.execute(
+                """SELECT login,display_name,role,level,line,max_hp,
+                          damage_dealt,healing_done,kills,deaths,final_fell
+                   FROM arena_participants
+                   WHERE fight_id=? AND side=?
+                   ORDER BY COALESCE(line,999),login COLLATE NOCASE""",
+                (latest_fight["fight_id"], latest_fight["my_side"]),
+            ).fetchall()
+            latest_team = {
+                "fight_id": latest_fight["fight_id"],
+                "at": latest_fight["at_ms"],
+                "side": latest_fight["my_side"],
+                "result": (
+                    "win" if latest_fight["result"] == 1
+                    else "loss" if latest_fight["result"] == 0
+                    else "draw" if latest_fight["result"] == 2
+                    else "unknown"
+                ),
+                "members": [dict(row) for row in team_rows],
+            }
+
         return {
             "available": True,
             "stats": stats,
@@ -1612,6 +1645,7 @@ class ArenaModule(BaseModule):
             "actions": actions,
             "opponents": opponents,
             "fights": fights,
+            "latest_team": latest_team,
         }
 
 
