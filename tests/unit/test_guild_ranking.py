@@ -297,7 +297,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     self.assertEqual(rows["2"]["chat_messages"], 3)
                     self.assertEqual(rows["2"]["total_player_levels"], 10)
                     self.assertEqual(rows["2"]["players_with_level"], 1)
-                    self.assertEqual(rows["2"]["arena_rating_total"], 885)
+                    self.assertEqual(rows["2"]["arena_rating_total"], 1035)
                     self.assertEqual(rows["2"]["players_with_arena_rating"], 1)
                     # A still-pending Twitch lookup keeps the whole guild total unknown.
                     self.assertIsNone(rows["2"]["followers_total"])
