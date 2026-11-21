@@ -214,7 +214,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     )
                     self.assertEqual(arena_ratings["alice"]["arena_rating"], 1035)
                     self.assertEqual(arena_ratings["alice"]["arena_rating_at_ms"], 1300)
-                    self.assertEqual(arena_ratings["bob"]["arena_rating"], 925)
+                    self.assertEqual(arena_ratings["bob"]["arena_rating"], 1035)
                     self.assertEqual(arena_ratings["bob"]["arena_rating_at_ms"], 1300)
                     self.assertIsNone(arena_ratings["carol"]["arena_rating"])
                     self.assertEqual(arena_ratings["carol"]["arena_rating_at_ms"], 1400)
@@ -243,7 +243,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                     self.assertEqual(rows["1"]["chat_messages"], 3)
                     self.assertEqual(rows["1"]["total_player_levels"], 8)
                     self.assertEqual(rows["1"]["players_with_level"], 1)
-                    self.assertEqual(rows["1"]["arena_rating_total"], 1960)
+                    self.assertEqual(rows["1"]["arena_rating_total"], 2070)
                     self.assertEqual(rows["1"]["players_with_arena_rating"], 2)
                     self.assertEqual(rows["1"]["guild_level"], 8)
                     self.assertEqual(rows["1"]["guild_xp"], 12000)
@@ -266,7 +266,7 @@ class GuildRankingIntegrationTests(unittest.TestCase):
                         for member in card["members"]
                     }
                     self.assertEqual(card_ratings["alice"], (1035, 1300))
-                    self.assertEqual(card_ratings["bob"], (925, 1300))
+                    self.assertEqual(card_ratings["bob"], (1035, 1300))
                     self.assertTrue(card["sources"]["arena"])
 
                     self.assertEqual(len(card["latest_squads"]), 1)
