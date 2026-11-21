@@ -385,6 +385,53 @@ class GuildsModuleTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_ranking_memberships_sums_current_hero_power_for_active_listed_members(self):
+        async def run():
+            ctx, _ = self.context(lambda *_: {})
+            module = GuildsModule(ctx)
+            await module.initialize()
+            await module._save_index({
+                "ok": True,
+                "guilds": [
+                    {"id": 10, "name": "Wolves", "count": 2},
+                    {"id": 20, "name": "Ravens", "count": 1},
+                ],
+            })
+            for guild_id, name, logins in (
+                ("10", "Wolves", ("alice", "bob")),
+                ("20", "Ravens", ("carol",)),
+            ):
+                await module._ingest_detail(guild_id, {
+                    "ok": True,
+                    "guild": {"id": int(guild_id), "name": name, "count": len(logins)},
+                    "members": [
+                        {"login": login, "name": login.title(), "role": "member"}
+                        for login in logins
+                    ],
+                })
+            for guild_id, login, power in (
+                ("10", "alice", 1200), ("10", "bob", 900), ("20", "carol", 5000),
+            ):
+                module._store_hero_state(guild_id, login, login.title(), {
+                    "name": login, "level": 10, "power": power,
+                })
+
+            # Inactive users and guilds absent from the current index must not contribute.
+            module.db.db.execute(
+                "UPDATE guild_memberships SET active=0 WHERE guild_id='10' AND login='bob'"
+            )
+            module.db.db.execute("UPDATE guilds SET is_listed=0 WHERE guild_id='20'")
+            module.db.db.commit()
+
+            ranking = {row["guild_id"]: row for row in module.ranking_memberships()}
+            self.assertEqual(ranking["10"]["hero_power_total"], 1200)
+            self.assertEqual(ranking["10"]["players_with_hero_power"], 1)
+            self.assertIsNone(ranking["20"]["hero_power_total"])
+            self.assertEqual(ranking["20"]["players_with_hero_power"], 0)
+            await module.close()
+
+        asyncio.run(run())
+
     def test_guild_heroes_returns_power_and_all_confirmed_stats_for_active_members(self):
         detail = {
             "ok": True,
@@ -446,6 +493,13 @@ class GuildsModuleTests(unittest.TestCase):
             })
             self.assertNotIn("privateStat", listing["heroes"][0]["stats"])
             self.assertNotIn("tid", json.dumps(listing))
+            profile = module.guild_profile("10")
+            self.assertEqual(profile["guild"]["hero_power_total"], 2100)
+            self.assertEqual(profile["guild"]["players_with_hero_power"], 2)
+            self.assertEqual(
+                {member["login"]: member["hero_power"] for member in profile["members"]},
+                {"alice": 1200, "bob": 900},
+            )
             await module.close()
 
         asyncio.run(run())
