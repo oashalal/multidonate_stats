@@ -552,6 +552,23 @@ class GuildsModule(BaseModule):
             login = row["login"]
             if isinstance(login, str) and login:
                 guild["members"].append(login.casefold())
+        power_rows = self.db.db.execute("""
+            SELECT s.guild_id,SUM(s.power) AS total_power,COUNT(*) AS players
+            FROM guild_hero_states AS s
+            JOIN guilds AS g ON g.guild_id=s.guild_id AND g.is_listed=1
+            JOIN guild_memberships AS m
+              ON m.guild_id=s.guild_id AND m.login=s.login COLLATE NOCASE AND m.active=1
+            WHERE s.power IS NOT NULL
+            GROUP BY s.guild_id
+        """).fetchall()
+        hero_power_by_guild = {
+            str(row["guild_id"]): (int(row["total_power"]), int(row["players"]))
+            for row in power_rows
+        }
+        for guild in grouped.values():
+            total = hero_power_by_guild.get(guild["guild_id"])
+            guild["hero_power_total"] = total[0] if total else None
+            guild["players_with_hero_power"] = total[1] if total else 0
         return list(grouped.values())
 
 
@@ -1162,9 +1179,12 @@ class GuildsModule(BaseModule):
         members = [
             dict(member) for member in db.execute(
                 """
-                SELECT login,display_name,role,joined_at_ms,first_seen_at,last_seen_at,last_observed_at
-                FROM guild_memberships
-                WHERE guild_id=? AND active=1
+                SELECT m.login,m.display_name,m.role,m.joined_at_ms,m.first_seen_at,
+                    m.last_seen_at,m.last_observed_at,s.power AS hero_power
+                FROM guild_memberships AS m
+                LEFT JOIN guild_hero_states AS s
+                  ON s.guild_id=m.guild_id AND s.login=m.login COLLATE NOCASE
+                WHERE m.guild_id=? AND m.active=1
                 ORDER BY
                     CASE role WHEN 'leader' THEN 0 WHEN 'lead' THEN 1
                         WHEN 'officer' THEN 2 ELSE 3 END,
@@ -1179,6 +1199,13 @@ class GuildsModule(BaseModule):
         guild["roster_complete"] = (
             None if guild["roster_complete"] is None else bool(guild["roster_complete"])
         )
+        known_hero_powers = [
+            int(member["hero_power"])
+            for member in members
+            if member.get("hero_power") is not None
+        ]
+        guild["hero_power_total"] = sum(known_hero_powers) if known_hero_powers else None
+        guild["players_with_hero_power"] = len(known_hero_powers)
         return {"guild": guild, "members": members, "known_member_count": len(members)}
 
     async def normalized_view(self, limit: int = 30) -> dict[str, Any]:
