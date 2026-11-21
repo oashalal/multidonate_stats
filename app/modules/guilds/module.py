@@ -1184,11 +1184,15 @@ class GuildsModule(BaseModule):
                 FROM guild_memberships AS m
                 LEFT JOIN guild_hero_states AS s
                   ON s.guild_id=m.guild_id AND s.login=m.login COLLATE NOCASE
+                  AND EXISTS (
+                      SELECT 1 FROM guilds AS listed_guild
+                      WHERE listed_guild.guild_id=m.guild_id AND listed_guild.is_listed=1
+                  )
                 WHERE m.guild_id=? AND m.active=1
                 ORDER BY
-                    CASE role WHEN 'leader' THEN 0 WHEN 'lead' THEN 1
+                    CASE m.role WHEN 'leader' THEN 0 WHEN 'lead' THEN 1
                         WHEN 'officer' THEN 2 ELSE 3 END,
-                    login COLLATE NOCASE
+                    m.login COLLATE NOCASE
                 """,
                 (normalized_id,),
             ).fetchall()
