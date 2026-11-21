@@ -246,6 +246,18 @@ test("guild detail shows each member's activity measure", () => {
     known_member_count: 2,
     followers_total: 100,
     sources: { twitch: true, arena: true },
+    latest_squads: [{
+      fight_id: 42,
+      at_ms: 1795000000000,
+      side: "def",
+      result: 1,
+      participant_count: 2,
+      guild_members: [{ login: "active", display_name: "Active" }],
+      members: [
+        { login: "active", display_name: "Active", role: "mage", level: 20 },
+        { login: "partner", display_name: "Partner", role: "priest", level: 18 },
+      ],
+    }],
     members: [
       { login: "active", display_name: "Active", role: "member", activity_windows: 7, activity_windows_7d: 7, activity_windows_24h: 4, followers: 100, arena_rating: 1540, arena_rating_at_ms: 1795000000000 },
       { login: "quiet", display_name: "Quiet", role: "member", activity_windows: 1, activity_windows_7d: 1, activity_windows_24h: 0, followers: 0, arena_rating: null, arena_rating_at_ms: null },
@@ -264,6 +276,12 @@ test("guild detail shows each member's activity measure", () => {
   assert.ok(html.includes(">7<"));
   assert.ok(html.includes(">1<"));
   assert.ok(html.includes("Можно сортировать по рейтингу арены"));
+  assert.ok(html.includes("Последние отряды участников"));
+  assert.ok(html.includes("#42"));
+  assert.ok(html.includes("Защита"));
+  assert.ok(html.includes("Победа"));
+  assert.ok(html.includes('data-player="partner"'));
+  assert.ok(html.includes("Состав отряда"));
 });
 
 test("guild members sort by latest arena rating and keep unknown ratings last", () => {
