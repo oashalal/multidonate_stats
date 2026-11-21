@@ -84,6 +84,8 @@ test("guild ranking appears above membership history and escapes names", () => {
   assert.ok(html.includes("Сумма уровней персонажей"));
   assert.ok(html.includes("Средний уровень"));
   assert.ok(html.includes("Средний уровень участников"));
+  assert.ok(html.includes("8,5"));
+  assert.ok(html.includes("2 из 2 с уровнем"));
   assert.ok(html.includes("Суммарный рейтинг участников арены"));
   assert.ok(html.includes("Рейтинг арены Σ"));
   assert.ok(html.includes("2 из 2 участников"));
@@ -147,8 +149,8 @@ test("guild ranking sort changes metric and direction while keeping nulls last",
 
   select.value = "average_player_level";
   listeners["select:change"]();
-  assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Gamma"));
-  assert.ok(tbody.innerHTML.indexOf("Gamma") < tbody.innerHTML.indexOf("Beta"));
+  assert.ok(tbody.innerHTML.indexOf("Gamma") < tbody.innerHTML.indexOf("Alpha"));
+  assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Beta"));
 
   select.value = "total_player_levels";
   listeners["select:change"]();
