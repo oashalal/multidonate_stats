@@ -43,6 +43,18 @@ class FakeGuildItemsModule:
             "counts": {"heroes": 1, "players": 1, "guilds": 1},
         }
 
+    async def normalized_view(self, limit=30):
+        return {"kind": "guilds", "counts": {}, "guilds": [], "member_events": []}
+
+    def ranking_memberships(self):
+        return [{
+            "guild_id": "10", "name": "Wolves", "tag": "WLF",
+            "guild_level": 5, "guild_xp": 100, "member_count": 1,
+            "is_listed": True, "roster_complete": True,
+            "members": ["alice"], "hero_power_total": 1200,
+            "players_with_hero_power": 1,
+        }]
+
 
 class FakeRegistry:
     def all(self):
@@ -56,12 +68,16 @@ class FakeActivityDatabase:
     async def get_activity_overview(self, limit=20, timezone_name="UTC"):
         return {"limit": limit, "timezone": timezone_name}
 
+    def get_activity_windows_for_logins(self, logins, since, until):
+        return {login: 0 for login in logins}
+
 
 class PublicApiTests(unittest.TestCase):
     def setUp(self):
         app = FastAPI()
         app.include_router(public_router)
         app.state.module_registry = FakeRegistry()
+        app.state.core_db = FakeActivityDatabase()
         self.client = TestClient(app)
 
     def tearDown(self):
@@ -102,6 +118,14 @@ class PublicApiTests(unittest.TestCase):
         self.assertEqual(body["heroes"][0]["stats"], {
             "hp": 500, "atk": 70, "mag": 90, "def": 40,
         })
+
+    def test_guild_ranking_exposes_total_hero_power_and_player_coverage(self):
+        response = self.client.get("/api/modules/guilds/normalized")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        guild = body["ranking"]["items"][0]
+        self.assertEqual(guild["hero_power_total"], 1200)
+        self.assertEqual(guild["players_with_hero_power"], 1)
 
     def test_public_status_remains_coarse_and_does_not_expose_debug_fields(self):
         response = self.client.get("/api/status")

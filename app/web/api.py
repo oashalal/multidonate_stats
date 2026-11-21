@@ -118,6 +118,8 @@ def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
             "players_with_level": len(known_levels),
             "arena_rating_total": sum(known_arena_ratings) if known_arena_ratings else None,
             "players_with_arena_rating": len(known_arena_ratings),
+            "hero_power_total": guild.get("hero_power_total"),
+            "players_with_hero_power": int(guild.get("players_with_hero_power") or 0),
             "followers_total": _guild_followers_total(
                 twitch_metrics, members, guild["roster_complete"]
             ),

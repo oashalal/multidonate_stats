@@ -758,6 +758,7 @@ a.twitch-chip:hover { background: rgba(145,70,255,.28); }
 .guild-heroes-sort:hover, .guild-heroes-sort.active { color: #e0edff; background: rgba(100,148,210,.10); }
 .guild-heroes-sort:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: -2px; }
 .guild-heroes-table td { white-space: nowrap; }
+.guild-heroes-index { width: 42px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .guild-heroes-player { min-width: 150px; white-space: normal !important; }
 .guild-heroes-player small { display: block; margin-top: 2px; color: var(--muted); font-size: 9px; }
 .guild-heroes-power { color: #eaf2fc; font-size: 13px; font-weight: 800; }

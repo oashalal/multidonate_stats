@@ -37,6 +37,19 @@ test("renders power, level, class, guild and all confirmed hero stats as sortabl
   }
   assert.match(html, /data-heroes-player="alice"/);
   assert.match(html, /1\s?200|1\s?500/);
+  const rowNumbers = [...html.matchAll(/<td class="guild-heroes-index">(\d+)<\/td>/g)]
+    .map(match => Number(match[1]));
+  assert.deepEqual(rowNumbers, [1, 2, 3]);
+
+  const reordered = render(snapshot, { sort: "level", direction: "desc" });
+  const playerOrder = [...reordered.matchAll(/data-heroes-player="([^"]+)"/g)]
+    .map(match => match[1]);
+  assert.deepEqual(playerOrder, ["bob", "alice", "carol"]);
+  assert.deepEqual(
+    [...reordered.matchAll(/<td class="guild-heroes-index">(\d+)<\/td>/g)]
+      .map(match => Number(match[1])),
+    [1, 2, 3]
+  );
 });
 
 test("sorts heroes numerically by power and each base stat", () => {
