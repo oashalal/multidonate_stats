@@ -620,6 +620,7 @@ a.twitch-chip:hover { background: rgba(145,70,255,.28); }
 .guild-detail-overview { display: grid; gap: 14px; }
 .guild-detail-meta { display: flex; flex-wrap: wrap; gap: 7px 16px; color: var(--muted); font-size: 10px; }
 .guild-detail-description { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #cbd7e6; font-size: 12px; line-height: 1.6; }
+.guild-member-power { font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .guild-detail-members-head { margin: 8px 0 0; }
 .guild-detail-members-head h3 { margin: 0; font-size: 14px; }
 .guild-detail-members-head p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
