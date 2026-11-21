@@ -96,10 +96,18 @@ class TimedConnection(sqlite3.Connection):
 class ModuleDatabase:
     """One SQLite file per module, with a common raw-observation schema."""
 
-    def __init__(self, module_id: str, directory: Path, performance_metrics: CollectorPerformanceMetrics | None = None):
+    def __init__(
+        self,
+        module_id: str,
+        directory: Path,
+        performance_metrics: CollectorPerformanceMetrics | None = None,
+        snapshots_enabled: bool = True,
+    ):
         self.module_id = module_id
         self.path = directory / f"{module_id}.sqlite3"
         self.performance_metrics = performance_metrics
+        # False (SNAPSHOTS_ENABLED=false): save_snapshot() ничего не пишет в таблицу snapshots.
+        self.snapshots_enabled = snapshots_enabled
         self._db: sqlite3.Connection | None = None
 
     async def open(self) -> None:
@@ -154,6 +162,9 @@ class ModuleDatabase:
     async def save_snapshot(self, endpoint: str, payload: Any) -> dict[str, Any]:
         now = utc_now()
         digest = payload_hash(payload)
+        if not self.snapshots_enabled:
+            # Снимки выключены настройкой: ничего не кодируем и не пишем, возвращаем только метку.
+            return {"payload_hash": digest, "last_seen_at": now, "skipped": True}
         encoded = json_dumps(payload)
         self.db.execute(
             """INSERT INTO snapshots(endpoint, first_seen_at, last_seen_at, seen_count, payload_hash, payload_json)

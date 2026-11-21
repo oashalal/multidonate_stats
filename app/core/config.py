@@ -90,6 +90,9 @@ class Settings:
     twitch_followers_ttl_seconds: int = _env_int("TWITCH_FOLLOWERS_TTL_SECONDS", 21600)
     twitch_request_gap_seconds: float = _env_float("TWITCH_REQUEST_GAP_SECONDS", 0.3)
     mine_context: str = os.getenv("MINE_CONTEXT", "home").strip() or "home"
+    # Главный выключатель записи «сырых» проекций в таблицу snapshots. false — снимки не
+    # создаются ни одним модулем; нормализованные таблицы, события и реестр игроков не затрагиваются.
+    snapshots_enabled: bool = _env_bool("SNAPSHOTS_ENABLED", True)
     # Сколько дней хранить «сырые» проекции в таблице snapshots (0 — не удалять).
     snapshot_retention_days: int = _env_int("SNAPSHOT_RETENTION_DAYS", 30)
     # Если поток SSE молчит дольше этого времени (включая keep-alive), он переподключается.
