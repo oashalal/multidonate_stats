@@ -1387,6 +1387,9 @@ function guildRankingRow(row) {
   const arenaRating = row.arena_rating_total == null
     ? `—<small class="cell-sub">${numberText(row.players_with_arena_rating)} из ${numberText(row.known_member_count)} с рейтингом</small>`
     : `${numberText(row.arena_rating_total)}<small class="cell-sub">${numberText(row.players_with_arena_rating)} из ${numberText(row.known_member_count)} участников</small>`;
+  const heroPower = row.hero_power_total == null
+    ? `—<small class="cell-sub">профили ещё не собраны</small>`
+    : `${numberText(row.hero_power_total)}<small class="cell-sub">${numberText(row.players_with_hero_power)} из ${numberText(row.known_member_count)} с данными</small>`;
   const tag = row.tag ? ` <span class="muted">[${escapeHtml(row.tag)}]</span>` : "";
   const listed = row.is_listed === false ? `<small class="cell-sub">Не в текущем каталоге</small>` : "";
   return `<tr>
@@ -1396,6 +1399,7 @@ function guildRankingRow(row) {
     <td>${numberText(row.guild_level)}</td>
     <td>${numberText(row.guild_xp)}</td>
     <td>${numberText(row.member_count)}</td>
+    <td>${heroPower}</td>
     <td>${followers}</td>
     <td>${arenaRating}</td>
     <td>${numberText(row.activity_windows_7d ?? row.activity_windows)}</td>
@@ -1408,7 +1412,7 @@ function guildRankingRow(row) {
 }
 
 function sortGuildMembers(members, sortBy = "activity_windows_7d", direction = "desc") {
-  const allowed = ["arena_rating", "activity_windows_7d", "activity_windows_24h"];
+  const allowed = ["hero_power", "arena_rating", "activity_windows_7d", "activity_windows_24h"];
   const key = allowed.includes(sortBy) ? sortBy : "activity_windows_7d";
   const multiplier = direction === "asc" ? 1 : -1;
   const roleOrder = { leader: 0, lead: 1, officer: 2 };
@@ -1444,6 +1448,7 @@ function renderGuildMembersTable(members) {
       label: "Участник",
       render: member => `<button type="button" class="text-link" data-player="${escapeHtml(member.login)}">${escapeHtml(member.display_name || member.login)}</button><small class="cell-sub">@${escapeHtml(member.login)}</small>`,
     },
+    { label: "Сила героя", render: member => numberText(member.hero_power) },
     {
       label: "Рейтинг арены",
       render: member => member.arena_rating == null
@@ -1476,6 +1481,9 @@ function renderGuildDetail(data) {
   const ratingNote = data.sources?.arena
     ? "Рейтинг арены — значение после последнего сохранённого рейтингового боя; он может отставать от текущего."
     : "Рейтинг арены недоступен: архив арены выключен или не подключён.";
+  const heroPowerNote = guild.hero_power_total == null
+    ? "Показатель силы пока не собран ни для одного участника."
+    : `Сила суммируется по последним сохранённым профилям: ${numberText(guild.players_with_hero_power)} из ${numberText(members.length)} участников имеют данные.`;
   const memberRows = renderGuildMembersTable(sortGuildMembers(members));
   const description = guild.description
     ? `<p class="guild-detail-description">${escapeHtml(guild.description)}</p>`
@@ -1489,6 +1497,7 @@ function renderGuildDetail(data) {
         ${metric("Участников по карточке", numberText(guild.member_count))}
         ${metric("Известно в снимке", numberText(data.known_member_count))}
         ${metric("Сумма фолловеров", numberText(data.followers_total))}
+        ${metric("Сила героев Σ", numberText(guild.hero_power_total))}
       </div>
       <div class="guild-detail-meta">
         <span>${escapeHtml(visibility)}</span>
@@ -1498,13 +1507,15 @@ function renderGuildDetail(data) {
       ${description}
       <p class="guild-ranking-note">${escapeHtml(rosterStatus)} ${escapeHtml(followerNote)}</p>
       <p class="guild-ranking-note">${escapeHtml(ratingNote)}</p>
+      <p class="guild-ranking-note">${escapeHtml(heroPowerNote)}</p>
       <div class="panel-head guild-detail-members-head">
-        <div><h3>Участники</h3><p>Можно сортировать по рейтингу арены или активности за выбранный период</p></div>
+        <div><h3>Участники</h3><p>Можно сортировать по силе героя, рейтингу арены или активности</p></div>
         <span class="count-chip">${numberText(members.length)}</span>
       </div>
       <div class="guild-detail-members-controls">
         <label for="guild-member-sort">Сортировать участников по
           <select id="guild-member-sort" data-guild-member-sort>
+            <option value="hero_power">Силе героя</option>
             <option value="activity_windows_7d" selected>Активности · 7 дней</option>
             <option value="activity_windows_24h">Активности · 24 часа</option>
             <option value="arena_rating">Рейтингу арены</option>
@@ -1531,6 +1542,7 @@ function renderGuildRanking(ranking) {
     ["guild_xp", "Опыт гильдии"],
     ["guild_level", "Уровень гильдии"],
     ["member_count", "Количество участников"],
+    ["hero_power_total", "Сумма силы героев участников"],
     ["followers_total", "Сумма фолловеров участников"],
     ["arena_rating_total", "Суммарный рейтинг участников арены"],
     ["activity_windows_7d", "Суммарная активность участников · 7 дней"],
@@ -1562,17 +1574,17 @@ function renderGuildRanking(ranking) {
         <table class="data-table guild-ranking-table">
           <thead><tr>
             <th scope="col">Гильдия</th><th scope="col">Уровень</th><th scope="col">Опыт</th>
-            <th scope="col">Участники</th><th scope="col">Фолловеры Σ</th><th scope="col">Рейтинг арены Σ</th>
+            <th scope="col">Участники</th><th scope="col">Сила героев Σ</th><th scope="col">Фолловеры Σ</th><th scope="col">Рейтинг арены Σ</th>
             <th scope="col">Активность Σ · 7 дней</th><th scope="col">Активность Σ · 24 ч</th>
             <th scope="col">Активные лоты</th>
             <th scope="col">Ячейки шахты</th><th scope="col">Сообщения</th><th scope="col">Сумма уровней персонажей Σ</th>
           </tr></thead>
           <tbody data-guild-ranking-rows>
-            ${rows.length ? rows.slice(0, 15).map(guildRankingRow).join("") : '<tr><td colspan="12">Пока нет гильдий. Данные появятся после первого успешного опроса каталога.</td></tr>'}
+            ${rows.length ? rows.slice(0, 15).map(guildRankingRow).join("") : '<tr><td colspan="13">Пока нет гильдий. Данные появятся после первого успешного опроса каталога.</td></tr>'}
           </tbody>
         </table>
       </div>
-      <p class="guild-ranking-note">В таблице показываются первые 15 гильдий после применения поиска и сортировки. Активность — сумма уникальных 30-минутных интервалов участников за скользящие 7 дней и 24 часа. Рейтинг арены — сумма последних известных рейтингов после боя; под ней указано число участников, вошедших в расчёт. При неполном архиве или составе это сумма по известным участникам, а не по всей гильдии. Число участников берётся из публичной карточки; при отсутствии значения используется известный активный состав. Фолловеры суммируются только по полному составу, если проверены все каналы.</p>
+      <p class="guild-ranking-note">В таблице показываются первые 15 гильдий после применения поиска и сортировки. Сила героев — сумма последних сохранённых показателей силы; число игроков с загруженными профилями указано под значением, поэтому до завершения обхода гильдии сумма может быть частичной. Активность — сумма уникальных 30-минутных интервалов участников за скользящие 7 дней и 24 часа. Рейтинг арены — сумма последних известных рейтингов после боя; под ней указано число участников, вошедших в расчёт. При неполном архиве или составе это сумма по известным участникам, а не по всей гильдии. Число участников берётся из публичной карточки; при отсутствии значения используется известный активный состав. Фолловеры суммируются только по полному составу, если проверены все каналы.</p>
       <p class="guild-ranking-note" data-guild-ranking-sources>${sourceNote} Значение «—» означает, что источник или данные недоступны; ноль означает подтверждённое отсутствие записей.</p>
       <dialog class="guild-detail-dialog" data-guild-dialog aria-labelledby="guild-detail-title">
         <div class="guild-detail-dialog-head">
