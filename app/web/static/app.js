@@ -1509,7 +1509,7 @@ function renderGuildDetail(data) {
       <p class="guild-ranking-note">${escapeHtml(ratingNote)}</p>
       <p class="guild-ranking-note">${escapeHtml(heroPowerNote)}</p>
       <div class="panel-head guild-detail-members-head">
-        <div><h3>Участники</h3><p>Можно сортировать по силе героя, рейтингу арены или активности</p></div>
+        <div><h3>Участники</h3><p>Можно сортировать по рейтингу арены, силе героя или активности</p></div>
         <span class="count-chip">${numberText(members.length)}</span>
       </div>
       <div class="guild-detail-members-controls">
