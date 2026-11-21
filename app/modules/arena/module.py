@@ -1635,7 +1635,15 @@ class ArenaModule(BaseModule):
                     else "draw" if latest_fight["result"] == 2
                     else "unknown"
                 ),
-                "members": [dict(row) for row in team_rows],
+                "members": [
+                    {
+                        **dict(row),
+                        "is_current": bool(
+                            row["login"] and row["login"].casefold() == normalized.casefold()
+                        ),
+                    }
+                    for row in team_rows
+                ],
             }
 
         return {
