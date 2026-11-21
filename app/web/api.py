@@ -115,6 +115,9 @@ def _guild_ranking(request: Request, guild_module) -> dict[str, object]:
             "mine_cells": member_sum(mine_metrics, members, "mine_cells"),
             "chat_messages": member_sum(chat_metrics, members, "chat_messages"),
             "total_player_levels": sum(known_levels) if known_levels else None,
+            "average_player_level": (
+                round(sum(known_levels) / len(known_levels), 2) if known_levels else None
+            ),
             "players_with_level": len(known_levels),
             "arena_rating_total": sum(known_arena_ratings) if known_arena_ratings else None,
             "players_with_arena_rating": len(known_arena_ratings),
