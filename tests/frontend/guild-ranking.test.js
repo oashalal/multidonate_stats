@@ -41,7 +41,8 @@ function rankingRows() {
   return [
     {
       guild_id: "1", name: "Alpha", tag: "ALP", guild_level: 8, guild_xp: 100,
-      member_count: 2, known_member_count: 2, followers_total: 450, roster_complete: true,
+      member_count: 2, known_member_count: 2, average_player_level: 8.5,
+      followers_total: 450, roster_complete: true,
       activity_windows: 12, activity_windows_7d: 12, activity_windows_24h: 6,
       active_lots: 1, mine_cells: 4,
       chat_messages: 5, total_player_levels: 17, players_with_level: 2,
@@ -52,7 +53,7 @@ function rankingRows() {
       member_count: 3, known_member_count: 3, followers_total: null, roster_complete: true,
       activity_windows: 8, activity_windows_7d: 8, activity_windows_24h: 9,
       active_lots: 10, mine_cells: 2,
-      chat_messages: 9, total_player_levels: null, players_with_level: 0,
+      chat_messages: 9, total_player_levels: null, average_player_level: null, players_with_level: 0,
       arena_rating_total: null, players_with_arena_rating: 0,
     },
     {
@@ -60,7 +61,7 @@ function rankingRows() {
       member_count: 1, known_member_count: 1, followers_total: 120, roster_complete: true,
       activity_windows: 2, activity_windows_7d: 2, activity_windows_24h: 1,
       active_lots: 0, mine_cells: 0,
-      chat_messages: 0, total_player_levels: 4, players_with_level: 1,
+      chat_messages: 0, total_player_levels: 4, average_player_level: 4, players_with_level: 1,
       arena_rating_total: 900, players_with_arena_rating: 1,
     },
   ];
@@ -81,6 +82,10 @@ test("guild ranking appears above membership history and escapes names", () => {
   assert.ok(html.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
   assert.ok(!html.includes('<img src=x'));
   assert.ok(html.includes("Сумма уровней персонажей"));
+  assert.ok(html.includes("Средний уровень"));
+  assert.ok(html.includes("Средний уровень участников"));
+  assert.ok(html.includes("8,5"));
+  assert.ok(html.includes("2 из 2 с уровнем"));
   assert.ok(html.includes("Суммарный рейтинг участников арены"));
   assert.ok(html.includes("Рейтинг арены Σ"));
   assert.ok(html.includes("2 из 2 участников"));
@@ -141,6 +146,11 @@ test("guild ranking sort changes metric and direction while keeping nulls last",
   listeners["button:click"]();
   assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Beta"));
   assert.equal(orderButton.textContent, "↑ По возрастанию");
+
+  select.value = "average_player_level";
+  listeners["select:change"]();
+  assert.ok(tbody.innerHTML.indexOf("Gamma") < tbody.innerHTML.indexOf("Alpha"));
+  assert.ok(tbody.innerHTML.indexOf("Alpha") < tbody.innerHTML.indexOf("Beta"));
 
   select.value = "total_player_levels";
   listeners["select:change"]();
@@ -259,14 +269,18 @@ test("guild detail shows each member's activity measure", () => {
       ],
     }],
     members: [
-      { login: "active", display_name: "Active", role: "member", activity_windows: 7, activity_windows_7d: 7, activity_windows_24h: 4, followers: 100, arena_rating: 1540, arena_rating_at_ms: 1795000000000 },
-      { login: "quiet", display_name: "Quiet", role: "member", activity_windows: 1, activity_windows_7d: 1, activity_windows_24h: 0, followers: 0, arena_rating: null, arena_rating_at_ms: null },
+      { login: "active", display_name: "Active", role: "member", hero_power: 1234, activity_windows: 7, activity_windows_7d: 7, activity_windows_24h: 4, followers: 100, arena_rating: 1540, arena_rating_at_ms: 1795000000000 },
+      { login: "quiet", display_name: "Quiet", role: "member", hero_power: 900, activity_windows: 1, activity_windows_7d: 1, activity_windows_24h: 0, followers: 0, arena_rating: null, arena_rating_at_ms: null },
     ],
   });
 
   assert.ok(html.includes("Активность · 7 дней"));
   assert.ok(html.includes("Активность · 24 часа"));
   assert.ok(html.includes("Рейтинг арены"));
+  assert.ok(html.includes("Сила героя"));
+  assert.ok(html.includes('class="guild-member-power"'));
+  assert.ok(html.replace(/[\s\u00a0\u202f]/g, "").includes("1234"));
+  assert.ok(html.includes("900"));
   assert.ok(html.includes('data-guild-member-sort'));
   assert.ok(html.includes('option value="arena_rating">Рейтингу арены'));
   assert.ok(html.replace(/[\s\u00a0\u202f]/g, "").includes("1540"));

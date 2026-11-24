@@ -43,17 +43,43 @@ class FakeGuildItemsModule:
             "counts": {"heroes": 1, "players": 1, "guilds": 1},
         }
 
+    def guild_profile(self, guild_id):
+        return {
+            "guild": {
+                "guild_id": guild_id, "name": "Wolves", "level": 5, "xp": 100,
+                "member_count": 2, "is_open": False, "is_listed": True,
+                "roster_complete": True, "last_detail_at": None, "last_seen_at": None,
+                "description": None,
+            },
+            "members": [
+                {"login": "alice", "display_name": "Alice", "role": "member", "hero_power": 1200},
+                {"login": "bob", "display_name": "Bob", "role": "member", "hero_power": 900},
+            ],
+            "known_member_count": 2,
+        }
+
     async def normalized_view(self, limit=30):
         return {"kind": "guilds", "counts": {}, "guilds": [], "member_events": []}
 
     def ranking_memberships(self):
         return [{
             "guild_id": "10", "name": "Wolves", "tag": "WLF",
-            "guild_level": 5, "guild_xp": 100, "member_count": 1,
+            "guild_level": 5, "guild_xp": 100, "member_count": 2,
             "is_listed": True, "roster_complete": True,
-            "members": ["alice"], "hero_power_total": 1200,
-            "players_with_hero_power": 1,
+            "members": ["alice", "bob"], "hero_power_total": 2100,
+            "players_with_hero_power": 2,
         }]
+
+
+class FakeMineMetricsModule:
+    enabled = True
+
+    def guild_member_metrics(self, logins):
+        levels = {"alice": 12, "bob": 8}
+        return {
+            login: {"player_level": levels[login]}
+            for login in logins if login in levels
+        }
 
 
 class FakeRegistry:
@@ -61,7 +87,11 @@ class FakeRegistry:
         return [FakeModule()]
 
     def get(self, module_id):
-        return FakeGuildItemsModule() if module_id == "guilds" else None
+        if module_id == "guilds":
+            return FakeGuildItemsModule()
+        if module_id == "mine":
+            return FakeMineMetricsModule()
+        return None
 
 
 class FakeActivityDatabase:
@@ -124,8 +154,20 @@ class PublicApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         body = response.json()
         guild = body["ranking"]["items"][0]
-        self.assertEqual(guild["hero_power_total"], 1200)
-        self.assertEqual(guild["players_with_hero_power"], 1)
+        self.assertEqual(guild["hero_power_total"], 2100)
+        self.assertEqual(guild["players_with_hero_power"], 2)
+        self.assertEqual(guild["total_player_levels"], 20)
+        self.assertEqual(guild["average_player_level"], 10)
+        self.assertEqual(guild["players_with_level"], 2)
+
+    def test_guild_detail_includes_saved_hero_power_for_each_member(self):
+        response = self.client.get("/api/modules/guilds/10")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(
+            {member["login"]: member["hero_power"] for member in body["members"]},
+            {"alice": 1200, "bob": 900},
+        )
 
     def test_public_status_remains_coarse_and_does_not_expose_debug_fields(self):
         response = self.client.get("/api/status")
