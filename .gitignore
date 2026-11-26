@@ -9,6 +9,7 @@ logs/*
 !data/.gitkeep
 !data/modules/.gitkeep
 tools/samples/
+debug.js
 
 # SQLite sidecar files
 data/**/*.sqlite3-*

@@ -416,6 +416,52 @@ async def player_hero(request: Request, login: str, response: Response):
     return {"hero": hero}
 
 
+@router.get("/players/{login}/fields")
+async def player_fields(request: Request, login: str, fields: str = Query(..., min_length=1, max_length=2048)):
+    normalized = _login_or_404(login)
+    paths = [field.split(".") for field in fields.split(",")]
+    if len(paths) > 50 or any(
+        len(path) > 8 or any(not part or not part.isascii() or not part.replace("_", "").isalnum() for part in path)
+        or path[0] not in {"player", "activity", "modules"}
+        or (path[0] == "modules" and len(path) < 2)
+        for path in paths
+    ):
+        raise HTTPException(400, "Некорректный список полей")
+    modules = {}
+    for path in paths:
+        if path[0] == "modules" and path[1] not in modules:
+            modules[path[1]] = _module_or_404(request, path[1])
+
+    player = await request.app.state.core_db.get_player(normalized)
+    if not player:
+        raise HTTPException(404, "Игрок пока не встречался ни в одном источнике")
+    data = {"player": player, "modules": {}}
+    if any(path[0] == "activity" for path in paths):
+        data["activity"] = await request.app.state.core_db.get_player_activity(normalized)
+    for module_id, module in modules.items():
+        try:
+            data["modules"][module_id] = await module.player_profile(normalized)
+        except Exception as exc:  # noqa: BLE001 - match the full profile's error isolation
+            log.error("Профиль игрока: раздел %s недоступен (%s)", module_id, type(exc).__name__)
+            data["modules"][module_id] = {"available": False, "error": True}
+
+    result = {}
+    for path in paths:
+        source = data
+        for part in path:
+            if not isinstance(source, dict) or part not in source:
+                break
+            source = source[part]
+        else:
+            target = result
+            for part in path[:-1]:
+                if part not in target:
+                    target[part] = {}
+                target = target[part]
+            target[path[-1]] = source
+    return result
+
+
 @router.get("/players/{login}")
 async def player_profile(request: Request, login: str):
     normalized = _login_or_404(login)

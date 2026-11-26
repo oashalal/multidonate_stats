@@ -570,6 +570,28 @@ class ChatModuleTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["modules"]["chat"]["stats"]["messages_sent"], 1)
 
+    def test_player_fields_api_selects_chat_data_from_real_databases(self):
+        self.feed("city", [{"id": 31, "l": "alpha", "n": "Alpha", "t": "hello", "at": 1794268800000}])
+        asyncio.run(self.module.collect_once())
+
+        class Registry:
+            def get(inner_self, module_id):
+                return self.module if module_id == "chat" else None
+
+        app = FastAPI()
+        app.include_router(public_router)
+        app.state.module_registry = Registry()
+        app.state.core_db = self.core
+        with TestClient(app) as client:
+            response = client.get("/api/players/alpha/fields", params={
+                "fields": "player.login,modules.chat.stats.messages_sent"
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            "player": {"login": "alpha"},
+            "modules": {"chat": {"stats": {"messages_sent": 1}}},
+        })
+
     def test_database_cap_prunes_oldest_rows_and_keeps_physical_file_bounded(self):
         long_text = "x" * 2500
         for room in ("city", "mine"):
