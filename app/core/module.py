@@ -64,7 +64,12 @@ class BaseModule(ABC):
     def __init__(self, ctx: ModuleContext):
         self.ctx = ctx
         self.log = logging.getLogger(f"module.{self.module_id}")
-        self.db = ModuleDatabase(self.module_id, ctx.data_dir, performance_metrics=ctx.performance_metrics)
+        self.db = ModuleDatabase(
+            self.module_id,
+            ctx.data_dir,
+            performance_metrics=ctx.performance_metrics,
+            snapshots_enabled=settings.snapshots_enabled,
+        )
         self.enabled = False
         self.last_success_at: str | None = None
         self.last_error: str | None = None
